@@ -57,6 +57,7 @@ html:not(.js) .js-only { display: none }
 .top nav { display: flex; align-items: center; gap: clamp(16px, 2.4vw, 32px); font-size: 17px }
 .top nav a:not(.button) { text-decoration: none; white-space: nowrap }
 .top nav a:not(.button):hover { text-decoration: underline }
+.hub { display: flex; align-items: center; gap: 7px; padding: 4px 0 } .hub svg { width: 21px; height: 21px }
 .langs { position: relative }
 .langs summary { display: flex; align-items: center; gap: 7px; padding: 4px 0; list-style: none; cursor: pointer; white-space: nowrap }
 .langs summary::-webkit-details-marker { display: none }
@@ -78,18 +79,59 @@ html:not(.js) .js-only { display: none }
 .field[data-state=pass] .flood.go, .field[data-state=fail] .flood.stop { clip-path: circle(150% at var(--x) var(--y)); transition: clip-path .75s cubic-bezier(.3, 0, .2, 1) }
 .wait .flood { clip-path: circle(0 at var(--x) var(--y)) !important }
 
-.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 380px); gap: 24px 40px; align-items: end }
+.hero { --shop: clamp(300px, 36vw, 440px); display: grid; grid-template: 'say stage' auto 'do stage' 1fr / minmax(0, 1fr) var(--shop); gap: 28px clamp(32px, 5vw, 72px); align-items: start }
+.say { grid-area: say } .stage { grid-area: stage } .do { grid-area: do }
+h1:lang(zh) { word-break: keep-all }
 :is(:lang(ko), :lang(ja), :lang(zh)) :is(h1, h2, h3) { --h2: .84; line-height: 1.25; letter-spacing: -.02em }
-h1 { font-size: calc(min(9vw - 44px, 83px) * var(--h1, 1)); line-height: 1; letter-spacing: -.04em }
+h1 { font-size: calc(min(7.6vw, 13.4vh, 118px) * var(--h1, 1)); line-height: .98; letter-spacing: -.045em }
 h1 span { display: block; transition: opacity .4s }
 .field[data-state=idle] .says-go b { color: #5fe0b0 }
 .field[data-state=idle] .says-stop b { color: #ffa39b }
 .field[data-state=pass] .says-stop, .field[data-state=fail] .says-go { opacity: .62 }
-.lede { font-size: 19px; line-height: 1.5 }
-.state { margin-top: 10px; font-weight: 700 }
+.lede { margin-top: 28px; max-width: 54ch; font-size: 19px; line-height: 1.5 }
+.state { margin-top: 14px; font-weight: 700 }
+.do .copyable { max-width: 540px; background: #0f1d28; border-color: #0f1d28; align-items: center }
+.do .copyable pre { font-size: 17px }
+.do .quiet, #show { color: #fff; border-color: #ffffff8c }
+.do .quiet:hover, #show:hover { border-color: #fff }
+
+/* The big shop: what is wrong today, the screen, and the line of the test that is running, like a subtitle */
+.window { position: relative; border-radius: 18px; overflow: clip; background: #0f1d28; box-shadow: 0 24px 60px #0b1a2566 }
+.today { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: none; min-height: 48px; padding: 8px 10px 8px 18px; font-size: 16px; line-height: 1.25; white-space: nowrap }
+.today b { padding: 5px 12px; border-radius: 99px; background: #24394a }
+.stage:not([data-bug=ok]) .today b { background: #ffd35c; color: #16324a }
+.stage[data-bug=pay-later] .today b { animation: swap .5s cubic-bezier(.3, 1.6, .5, 1) }
+@keyframes swap { from { transform: scale(1.5) rotate(-5deg) } }
+/* As tall as the window allows, so that the result under it stays on the screen */
+.glass { height: clamp(290px, 100vh - 402px, var(--shop) * 7 / 6); overflow: hidden; background: #fff }
+#pan { position: relative; transition: translate .35s cubic-bezier(.3, 0, .2, 1) }
+.glass img { width: 100% }
+#halo { position: absolute; border: 4px solid #12a06a; border-radius: 13px; transition: .22s cubic-bezier(.3, 0, .2, 1); transition-property: left, top, width, height }
+#hand { position: absolute; width: 34px; height: 34px; left: 80%; top: 90%; transform-origin: 20% 10%; transition: left .24s cubic-bezier(.3, 0, .2, 1), top .24s cubic-bezier(.3, 0, .2, 1), opacity .2s }
+.stage[data-hand=press] #hand { animation: press .3s .2s }
+.stage[data-hand=away] #hand, .field[data-state=pass] #hand, html:not(.js) #hand { opacity: 0 }
+@keyframes press { 50% { transform: scale(.74) } }
+.field[data-state=fail] #halo { border-color: #d8453b; animation: knock .4s }
+@keyframes knock { 20%, 60% { transform: translateX(-7px) } 40%, 80% { transform: translateX(7px) } }
+.caption { min-height: 166px; padding: 16px 18px 18px }
+.dots { display: flex; gap: 5px }
+.dots li { flex: 1; height: 6px; border-radius: 3px; background: #34505f }
+.dots li[data-state=now] { background: #fff }
+.dots li[data-state=pass] { background: #35d399 }
+.dots li[data-state=fail] { background: #ff6f62 }
+#caption { margin-top: 13px; font-size: 19px; line-height: 1.35; overflow-wrap: anywhere }
+#caption code { display: block; font-size: 18px } #caption code b { color: #5fe0b0 }
+#caption p { max-width: none; font-weight: 750 }
+#caption pre { margin-top: 6px; font-size: 14.5px; line-height: 1.45; color: #ffd35c }
+.field[data-state=pass] #caption p { padding-left: 36px; font-size: 22px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Ccircle cx='13' cy='13' r='13' fill='%2335d399'/%3E%3Cpath d='M7.5 13.5l4 4 7.5-8.5' fill='none' stroke='%230f1d28' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") 0 2px / 26px no-repeat }
+.after { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 18px }
+#show { display: inline-grid; padding: 7px 16px; font: 650 16px/1.5 Atkinson, var(--letters, system-ui), sans-serif; background: none; border: 1.5px solid #ffffff8c; border-radius: 8px; cursor: pointer }
+#show:focus-visible, .do :focus-visible { outline-color: #fff }
+#show span { grid-area: 1 / 1 } /* both words have their room, so the button keeps its size */
+.stage[data-show=on] #show span + span, .stage[data-show=over] #show span:first-child { visibility: hidden }
 
 /* ---- The board: switches, test file, screen ---- */
-.board { margin-top: 44px; background: var(--card); color: var(--ink); border-radius: 14px; overflow: clip }
+.board { margin-top: 72px; scroll-margin-top: 24px; background: var(--card); color: var(--ink); border-radius: 14px; overflow: clip }
 .switches { min-width: 0; padding: 22px 28px 24px; border-bottom: 1px solid var(--line) }
 .switches legend { float: left; width: 100%; font-size: 21px; font-weight: 750; letter-spacing: -.01em }
 .switches div { clear: both; display: flex; flex-wrap: wrap; gap: 8px; padding-top: 14px }
@@ -267,11 +309,6 @@ footer a { display: inline-block; padding: 2px 0 }
 footer .brand img { background: #fff; border-radius: 7px; padding: 3px }
 
 /* ---- Smaller screens ---- */
-@media (max-width: 1240px) {
-  .hero { grid-template-columns: minmax(0, 1fr); gap: 22px }
-  h1 { font-size: calc(clamp(45px, 8.4vw, 88px) * var(--h1, 1)) }
-  .lede p { max-width: 58ch }
-}
 @media (max-width: 900px) {
   .split, .side, .guess, .typed .code, .steps li { grid-template-columns: minmax(0, 1fr) }
   .steps li > div { margin-left: 0 }
@@ -285,6 +322,17 @@ footer .brand img { background: #fff; border-radius: 7px; padding: 3px }
   .words { columns: 1 }
 }
 @media (max-width: 980px) { .wide { display: none } }
+@media (max-width: 1160px) {
+  .caption { min-height: 200px } /* the longest reason of the first screen, so that nothing jumps */
+  .today { padding-left: 14px; gap: 8px; font-size: 15px }
+  .today b { padding: 5px 10px }
+}
+@media (max-width: 760px) {
+  .hero { display: block }
+  .stage { max-width: 440px; margin: 28px 0 }
+  .glass { height: 300px }
+  h1 { font-size: calc(clamp(45px, 12.6vw, 88px) * var(--h1, 1)) }
+}
 @media (max-width: 720px) {
   .notes, .rules, .ledger { display: block }
   .notes dt, .rules dt, .ledger h3 { margin-right: 0; padding-right: 0; padding-bottom: 4px; border-bottom: 0 }
@@ -292,6 +340,8 @@ footer .brand img { background: #fff; border-radius: 7px; padding: 3px }
 }
 @media (max-width: 560px) {
   .top .button { display: none } /* a phone cannot run the tool; the link is also at the end of the page */
+  .hub { gap: 0 } .hub span { font-size: 0 } /* only the picture; the name is still read out */
+  .hub svg { width: 24px; height: 24px }
   body { font-size: 17px }
   .field { padding-top: 96px; padding-bottom: 48px }
   .board { margin: 32px calc(var(--edge) * -1 + 10px) 0 }
@@ -307,7 +357,7 @@ footer .brand img { background: #fff; border-radius: 7px; padding: 3px }
   .words div { grid-template-columns: 1fr }
   .steps li, .next { padding-left: 42px }
   .slow td, .slow th + th { padding-left: 12px }
-  .copyable { flex-direction: column; gap: 8px; padding-left: 12px }
+  .copyable, .do .copyable { flex-direction: column; align-items: flex-start; gap: 8px; padding-left: 12px }
   .typed .code .copyable:first-child .quiet { position: static }
   .copyable pre { width: 100% }
 }
@@ -317,11 +367,14 @@ footer .brand img { background: #fff; border-radius: 7px; padding: 3px }
   .top .brand { font-size: 20px; gap: 7px }
   .button { padding: 8px 11px; font-size: 16px }
   h1 { font-size: calc(40px * var(--h1, 1)) }
+  .today { flex-direction: column; align-items: flex-start; gap: 4px }
+  .caption { min-height: 226px }
   .slow i { display: none }
 }
 
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { transition: none !important; animation: none !important }
+  #show { display: none }
 }
 @media (forced-colors: active) {
   .switches input:checked + span { outline: 3px solid Highlight }

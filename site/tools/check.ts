@@ -30,6 +30,8 @@ async function visit(name: string, options: BrowserContextOptions, work: (page: 
 const settle = (page: Page) => page.waitForFunction(() => ['pass', 'fail'].includes(document.querySelector<HTMLElement>('.field')!.dataset.state!) && document.querySelector('#summary')!.textContent).catch(async (e) => {
   throw new Error(`The run on the page did not end. ${JSON.stringify(await page.evaluate(() => ({ url: location.href, width: innerWidth, state: document.querySelector<HTMLElement>('.field')!.dataset.state, at: document.querySelector('.route li[data-state=now]')?.textContent, chosen: document.querySelector<HTMLInputElement>('[name=bug]:checked')!.value, summary: document.querySelector('#summary')!.textContent, focus: document.activeElement?.outerHTML.slice(0, 80) })))}`, { cause: e });
 });
+/** Ends the show on the first screen, so that the page stands still */
+const stop = (page: Page) => page.locator('.stage[data-show=on] #show').click().then(() => page.waitForFunction(() => document.querySelector<HTMLElement>('.stage')!.dataset.show === 'over'));
 const pick = (page: Page, bug: string) => page.locator(`label:has([value=${bug}])`).click();
 const loadPictures = (page: Page) => page.evaluate(() => Promise.all([...document.images].map((i) => { i.loading = 'eager'; return i.decode(); })));
 
@@ -72,8 +74,9 @@ const tooFaint = () => {
 const visits: (() => Promise<void>)[] = [];
 for (const width of [320, 375, 768, 1440]) for (const colorScheme of ['light', 'dark'] as const) visits.push(() => visit(`${width} ${colorScheme}`, { viewport: { width, height: width < 400 ? 812 : width === 768 ? 1024 : 900 }, colorScheme }, async (page) => {
   const name = `${width}-${colorScheme}`;
-  await settle(page); await loadPictures(page); await page.waitForTimeout(900);
+  await settle(page); await page.waitForTimeout(900);
   await page.screenshot({ path: join(PREVIEW, `${name}-first.png`) });
+  await stop(page); await loadPictures(page);
   for (const bug of ['ok', 'pay-later', 'veil-stuck', 'login-noop', 'crash']) {
     if (bug !== 'ok') { await page.evaluate(() => { document.querySelector('#summary')!.textContent = ''; }); await pick(page, bug); await settle(page); await page.waitForTimeout(900); }
     if (bug === 'pay-later') { await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' })); await page.screenshot({ path: join(PREVIEW, `${name}-broken.png`) }); }
@@ -85,8 +88,32 @@ for (const width of [320, 375, 768, 1440]) for (const colorScheme of ['light', '
   await page.screenshot({ path: join(PREVIEW, `${name}-full.png`), fullPage: true });
 }));
 
+// The show on the first screen: green, then red, with the reason in sight and without a jump. The sizes are what is left in a browser on common screens.
+for (const [width, height] of [[1366, 633], [1440, 789], [1920, 945], [768, 1024], [375, 812], [320, 640]] as const) visits.push(() => visit(`show ${width}`, { viewport: { width, height } }, async (page) => {
+  const state = (want: string) => page.waitForFunction((s) => document.querySelector<HTMLElement>('.field')!.dataset.state === s, want, { timeout: 25000 });
+  const tall = () => page.evaluate(() => document.querySelector<HTMLElement>('.stage')!.offsetHeight);
+  await state('pass'); const before = await tall();
+  await state('fail'); await page.waitForTimeout(900); const after = await tall();
+  check(before === after, `show ${width}: the page does not jump when the result changes`, `${before}, then ${after}`);
+  const seen = await page.evaluate(() => {
+    const box = (s: string) => document.querySelector(s)!.getBoundingClientRect(), glass = box('.glass'), halo = box('#halo');
+    return { reason: document.querySelector('#caption')!.textContent, bottom: Math.round(box('.window').bottom), halo: halo.top >= glass.top && halo.bottom <= glass.bottom, inside: [...document.querySelectorAll('.window *:not(svg, svg *)')].every((e) => e.getBoundingClientRect().right <= box('.window').right + 1) };
+  });
+  check(seen.reason!.includes('the element is not on the screen') && seen.reason!.includes('Pay later'), `show ${width}: it ends red, with the reason`, seen.reason!);
+  check(seen.halo && seen.inside, `show ${width}: the button that changed is in sight`);
+  if (width > 760) check(seen.bottom <= height, `show ${width}: the reason is on the first screen`, `${seen.bottom} of ${height}`);
+  if (width !== 1440) return;
+  check(await page.locator('.stage').getAttribute('data-show') === 'over', 'show: it plays once and then stands still');
+  await page.locator('#show').click(); await page.waitForTimeout(600); await stop(page); await page.waitForTimeout(2500);
+  check(await page.evaluate(() => document.querySelector<HTMLElement>('.field')!.dataset.state === 'pass' && document.querySelector('#summary')!.textContent === '1 test: 1 passed, 0 failed'), 'show: Watch again starts it, and Stop ends it');
+  await page.locator('#show').click(); await page.waitForTimeout(600); await pick(page, 'price-wrong'); await settle(page); await page.waitForTimeout(2500);
+  check(await page.evaluate(() => document.querySelector<HTMLInputElement>('[name=bug]:checked')!.value === 'price-wrong' && document.querySelector('#caption')!.textContent!.includes('$45.00')), 'show: choosing a bug ends it');
+}));
+
 visits.push(() => visit('keyboard', { viewport: { width: 1440, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] }, async (page) => {
-  await settle(page);
+  await page.locator('#show').focus(); await page.keyboard.press('Enter'); await settle(page);
+  check(await page.locator('.stage').getAttribute('data-show') === 'over', 'keyboard: Enter stops the show');
+  await page.goto('about:blank'); await page.goto(HOME); await page.waitForFunction(() => document.querySelector<HTMLElement>('.stage')?.dataset.show === 'on'); await page.evaluate(() => document.querySelector<HTMLElement>('#show')!.click()); await settle(page);
   const want = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('a, button, summary, input:checked')].filter((e) => e.checkVisibility()).map((e, i) => { e.dataset.n = String(i); return e.textContent!.trim() || (e as HTMLInputElement).value; }));
   const got: string[] = [], noRing: string[] = [], small: string[] = [];
   for (let i = 0; i < want.length + 3; i++) {
@@ -112,6 +139,7 @@ visits.push(() => visit('keyboard', { viewport: { width: 1440, height: 900 }, pe
 visits.push(() => visit('less motion', { viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' }, async (page) => {
   await pick(page, 'crash');
   check(await page.evaluate(() => document.querySelector<HTMLElement>('.field')!.dataset.state) === 'fail', 'less motion: the result is there at once');
+  check(!await page.locator('#show').isVisible(), 'less motion: there is no show, and no button for it');
   check(await page.evaluate(() => document.getAnimations().length === 0 && getComputedStyle(document.documentElement).scrollBehavior === 'auto'), 'less motion: nothing moves');
 }));
 

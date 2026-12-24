@@ -15,16 +15,16 @@ const BUGS = ['login-noop', 'login-reject', 'list-empty', 'list-missing', 'price
 const SLOW = 'delay: 1600, anim: 400';
 
 /* The shop, and small pages in its style for what it has no switch for */
-const SHOP = await readFile(join(REPO, 'examples/shop-web/index.html'), 'utf8'), STYLE = SHOP.match(/<style>[\s\S]*?<\/style>/)![0], ART = new Function(`return ${SHOP.match(/const ART = (\{[\s\S]*?\n\});/)![1]}`)() as Record<string, string>;
-const item = (id: string, inside: string) => `<div class="sum"><div class="art ${id}"><svg viewBox="0 0 200 200" aria-hidden="true">${ART[id]}</svg></div>${inside}</div>`;
-const DONE = '<h1>Your order is complete</h1>', BANANA = item('banana', '<p>Banana, $4.50</p>'), REMOVE = '<button class="main">Remove</button>', PAGES: Record<string, string> = {
+const SHOP = await readFile(join(SITE, 'shop/index.html'), 'utf8'), STYLE = SHOP.match(/<style>[\s\S]*?<\/style>/)![0], PHOTO = JSON.parse(SHOP.match(/^const PHOTO = (.*);$/m)![1]!) as Record<string, string>;
+const item = (id: string, inside: string) => `<div class="line"><img src="${PHOTO[id]}" alt="">${inside}</div>`;
+const DONE = '<h1>Your order is complete</h1>', BANANA = item('banana', '<p><b>Banana, $4.50</b></p>'), REMOVE = '<button class="main">Remove</button>', PAGES: Record<string, string> = {
   seen: `${DONE}${BANANA}`,
   transparent: `<div style="opacity:0">${DONE}</div>${BANANA}`,
   cut: `<div style="height:0;overflow:hidden">${DONE}</div>${BANANA}`,
   covered: `${DONE}${BANANA}<div class="veil">Loading</div>`,
-  cart: `<h1>Cart</h1>${item('apple', `<p>Apple</p>${REMOVE}`)}${item('banana', `<p>Banana</p>${REMOVE}`)}`,
+  cart: `<h1>Cart</h1>${item('apple', `<p><b>Apple</b></p>${REMOVE}`)}${item('banana', `<p><b>Banana</b></p>${REMOVE}`)}`,
 };
-const EXTRA = '<style>main{position:relative;min-height:0;height:160px}main:has(button){height:252px}.sum button{margin-left:auto;padding:8px 14px;font-size:16px}.veil{position:absolute;inset:0;background:#4a3750;color:#fff;display:grid;place-items:center;font-size:20px;font-weight:700}</style>';
+const EXTRA = '<style>main{position:relative;min-height:0;height:160px}main:has(button){height:252px}.line .main{padding:8px 14px;font-size:16px}.veil{position:absolute;inset:0;background:#3a3b3e;color:#fff;display:grid;place-items:center;font-size:20px;font-weight:700}</style>';
 const serve = async (body: (query: URLSearchParams) => string | undefined) => {
   const server = http.createServer((req, res) => { const at = new URL(req.url ?? '/', 'http://x'), html = at.pathname === '/' ? body(at.searchParams) : undefined; res.writeHead(html ? 200 : at.pathname === '/favicon.ico' ? 204 : 404, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(html); });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));

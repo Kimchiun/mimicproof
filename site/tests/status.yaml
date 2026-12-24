@@ -6,6 +6,6 @@ steps:
   - expect: { visible: "Web tests in Chrome, written in YAML or TypeScript" }
   - expect: { visible: "Not tried yet" }
   - expect: { visible: "Android. The code is written and it builds, but it has not run on a device and is not in the npm package" }
-  - expect: { visible: "macOS and Linux. The commands are on this page, but they have not been run there" }
+  - expect: { visible: "macOS and Linux. MimicProof’s own 928 web tests were run once on each: 924 passed on macOS and 925 on Linux. The failures are being looked into" }
   - expect: { visible: iPhone }
   - expect: { visible: "MimicProof is an early test version, published to npm as mimicproof@alpha. This list says what has been tried and what has not." }

@@ -28,20 +28,36 @@
   const plain = (key, fill) => { const t = document.createElement('p'); t.innerHTML = say(key, fill); return t.textContent; };
   const time = (ms) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
 
-  /* ---- The board ---- */
+  /* ---- The board, and the big shop beside the headline. One run drives both. ---- */
   const field = $('.field'), stops = $$('.route li'), finish = $('.finish'), ring = $('#ring'), shot = $('#shot');
   for (const li of stops) { li.append(document.createElement('small')); const state = document.createElement('span'); state.className = 'unseen'; li.append(state); }
   const why = document.createElement('li'); why.className = 'why'; why.append(document.createElement('pre'));
   const wait = (ms) => new Promise((ok) => setTimeout(ok, ms)), calm = matchMedia('(prefers-reduced-motion: reduce)');
 
+  const stage = $('.stage'), big = $('#big'), halo = $('#halo'), hand = $('#hand'), dots = stops.map(() => $('.dots').appendChild(document.createElement('li')));
+  let seen;
+  /** In a low window only a part of the shop fits. Show the part where the step happens. */
+  function follow(step) {
+    const pan = $('#pan'), tall = pan.offsetHeight, room = $('.glass').clientHeight, [, top, , height] = step.ring ?? [0, 0, 0, 0];
+    seen = step; pan.style.translate = `0 ${-Math.max(0, Math.min(tall - room, (top + height / 2) / 100 * tall - room / 2))}px`;
+  }
+  addEventListener('resize', () => seen && follow(seen));
   function look(step) {
+    big.src = `shots/${step.shot}`; halo.hidden = !step.ring;
+    stage.dataset.hand = /^(Tap|Type|Log in)/.test(step.title) ? 'press' : step.ring ? 'point' : 'away';
+    follow(step);
+    if (step.ring) {
+      const [left, top, width, height] = step.ring;
+      Object.assign(halo.style, { left: `calc(${left}% - 7px)`, top: `calc(${top}% - 7px)`, width: `calc(${width}% + 14px)`, height: `calc(${height}% + 14px)` });
+      Object.assign(hand.style, { left: `${left + width * 0.62}%`, top: `${top + height * 0.55}%` });
+    }
     shot.src = `shots/${step.shot}`; shot.alt = plain('alt', { step: step.title });
     $('#moment').innerHTML = say('moment', { step: step.title });
     ring.hidden = !step.ring;
     if (step.ring) ['left', 'top', 'width', 'height'].forEach((side, i) => { ring.style[side] = `calc(${step.ring[i]}% ${i < 2 ? '-' : '+'} ${i < 2 ? 6 : 12}px)`; });
   }
   function mark(li, state, ms) {
-    li.dataset.state = state;
+    li.dataset.state = dots[stops.indexOf(li)].dataset.state = state;
     $('small', li).textContent = ms === undefined ? '' : time(ms);
     $('.unseen', li).textContent = { pass: plain('passed'), fail: plain('failed'), skip: plain('skipped') }[state] ?? '';
   }
@@ -49,37 +65,55 @@
   let turn = 0;
   const kept = new Map(); // a picture nobody holds on to can be dropped by the browser while it is still loading
   const load = (name) => { if (!kept.has(name)) { const i = new Image(); i.src = `shots/${name}`; kept.set(name, i); } return kept.get(name).decode().catch(() => {}); };
-  async function play(name) {
+  /** Plays one recorded run. The answer is false when another one was started in the meantime. */
+  async function play(name, pace = name === 'ok' ? 210 : 90, hold = 420) {
+    const still = calm.matches || !pace, caption = $('#caption'), chosen = $(`[name=bug][value=${name}]`);
+    chosen.checked = true; $('#today').innerHTML = $('span', chosen.parentElement).innerHTML; stage.dataset.bug = name;
     const mine = ++turn, run = runs[name], summary = run.out.split('\n').at(-1), last = run.stops.length - 1;
     field.dataset.state = 'idle'; document.documentElement.classList.remove('wait');
     why.remove(); finish.dataset.state = 'idle'; $('#summary').textContent = ''; $('#result').textContent = '';
     $('#switch').textContent = name === 'ok' ? '' : `, params: { bug: ${name} }`;
     $('#terminal').textContent = run.out;
     stops.forEach((li) => mark(li, 'idle'));
-    if (!calm.matches) {
+    if (!still) {
       // Pictures first, so that they do not flicker. Do not wait long for them.
       const pictures = [...new Set(run.stops.map((s) => s.shot))].map(load);
       await Promise.race([Promise.all(pictures), wait(500)]);
     }
     for (const [i, step] of run.stops.entries()) {
-      if (!calm.matches) { mark(stops[i], 'now'); look(step); await wait(i === last ? 420 : name === 'ok' ? 210 : 90); }
-      if (mine !== turn) return;
+      if (!still) {
+        mark(stops[i], 'now'); look(step);
+        caption.innerHTML = `<code>${$('code', stops[i]).innerHTML.replace(/^- /, '').replace(' id="switch"', '')}</code>`;
+        await wait(i === last ? hold : pace);
+      }
+      if (mine !== turn) return false;
       mark(stops[i], i === last && run.why ? 'fail' : 'pass', step.ms);
     }
     look(run.stops[last]);
     if (run.why) { $('pre', why).innerHTML = safe(run.why).replace(/^.*/, '<b>$&</b>'); stops[last].after(why); stops.slice(last + 1).forEach((li) => mark(li, 'skip')); }
     finish.dataset.state = run.why ? 'fail' : 'pass'; $('#summary').textContent = summary;
     // The colour spreads from the place that decided the result.
-    const from = (run.why ? stops[last] : finish).getBoundingClientRect(), all = field.getBoundingClientRect();
+    const from = (stage.getBoundingClientRect().bottom > 120 ? caption : run.why ? stops[last] : finish).getBoundingClientRect(), all = field.getBoundingClientRect();
     field.style.setProperty('--x', `${from.left - all.left + 12}px`); field.style.setProperty('--y', `${from.top - all.top + 16}px`);
     void field.offsetWidth;
     field.dataset.state = run.why ? 'fail' : 'pass';
     $('#result').textContent = run.why ? run.why.split('\n')[0] : plain('all', { n: String(run.out.match(/^ {2}PASS/gm).length) });
+    const [first, ...more] = (run.why ?? '').split('\n');
+    caption.innerHTML = run.why ? `<p>${safe(first)}</p><pre>${safe(more.slice(0, 2).join('\n').replace(/^ {2}/gm, ''))}</pre>` : `<p>${safe($('#result').textContent)}</p>`;
+    return true;
+  }
+  /** The first screen: the shop works, and then one button gets another name. */
+  let shows = 0;
+  async function show() {
+    const mine = ++shows; stage.dataset.show = 'on';
+    if (await play('ok', 380) && !calm.matches) { const green = turn; await wait(1900); if (green === turn) await play('pay-later', 170, 1300); }
+    if (mine === shows) stage.dataset.show = 'over';
   }
   const chosen = () => $('[name=bug]:checked').value;
   $('.switches').addEventListener('change', () => play(chosen()));
   $('#again').addEventListener('click', () => play(chosen()));
-  play(chosen());
+  $('#show').addEventListener('click', () => { if (stage.dataset.show !== 'on') return void show(); shows++; stage.dataset.show = 'over'; play(chosen(), 0); });
+  show();
 
   /* ---- The slow shop ---- */
   const steps = (out) => [...out.matchAll(/^ {2}PASS {2}(.*) \((\d+)ms\)$/gm)].map((m) => [m[1], Number(m[2])]);

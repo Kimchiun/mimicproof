@@ -7,7 +7,8 @@ Double-click `index.html`. There is nothing to build, install or start, and the 
 | `index.html` | The page and **every English word on it** |
 | `words/` | The same words in Korean, Japanese and Chinese |
 | `style.css`, `page.js` | How it looks, and how the recorded runs are played back. No words in here |
-| `runs.js`, `shots/` | What the real tool printed and what the screen showed. Written by `tools/record.ts`, which films `examples/shop-web`; never edited by hand |
+| `runs.js`, `shots/` | What the real tool printed and what the screen showed. Written by `tools/record.ts`, which films `shop/`; never edited by hand |
+| `shop/index.html` | The example shop that is filmed: a new look for `examples/shop-web`, with the same words, IDs and switches. Visitors do not get it. Delete it, and point `record.ts` back at `examples/shop-web`, once that shop has the new look |
 | `share.png` | The picture next to a link to the page in chat apps. Drawn by `tools/share.ts` from the words and colors of the page |
 | `fonts/` | Three fonts, with their [source and licenses](fonts/SOURCE.md) |
 | `tests/` | The homepage tested with MimicProof itself |
@@ -29,6 +30,13 @@ When the messages of the tool change, or the example shop does, record again:
 
 ```sh
 node site/tools/record.ts   # runs the real command 17 times, about a minute
+```
+
+The fruit in the shop is drawn by a program, so there is no photo to license. To draw it again, on a computer with a graphics card:
+
+```sh
+node site/tools/fruit.ts <new folder>
+node site/tools/fruit.ts <that folder> into site/shop/index.html
 ```
 
 Then run `check.ts`. It names every quote in `index.html` that no longer matches.

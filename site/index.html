@@ -50,6 +50,7 @@
         <li><a href="?lang=zh" lang="zh-Hans" hreflang="zh-Hans">简体中文</a></li>
       </ul>
     </details>
+    <a class="hub" href="https://github.com/Kimchiun/mimicproof"><svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg><span translate="no">GitHub</span></a>
     <a class="button" id="nav-start" href="#start" data-t="nav.start">Run it yourself</a>
   </nav>
 </header>
@@ -59,9 +60,20 @@
   <i class="flood go"></i><i class="flood stop"></i>
 
   <section class="hero">
-    <h1><span class="says-go" data-t="hero.green"><b>Green</b> means it works.</span> <span class="says-stop" data-t="hero.red"><b>Red</b> tells you why.</span></h1>
-    <div class="lede">
-      <p data-t="hero.lede">MimicProof opens your website, taps, types and checks what appears, the way a person would. Tests are short files in plain words, made for QA people who don’t write much code.</p>
+    <div class="say">
+      <h1><span class="says-go" data-t="hero.green"><b>Green</b> means it works.</span> <span class="says-stop" data-t="hero.red"><b>Red</b> tells you why.</span></h1>
+      <p class="lede" data-t="hero.lede">MimicProof opens your website, taps, types and checks what appears, the way a person would. Tests are short files in plain words, made for QA people who don’t write much code.</p>
+    </div>
+    <div class="stage" data-show="over">
+      <div class="window" aria-hidden="true">
+        <p class="today"><span data-t="hero.today">Today’s bug</span> <b id="today" data-t="bug.ok">Nothing</b></p>
+        <div class="glass"><div id="pan"><img id="big" src="shots/done.webp" width="480" height="560" alt=""><i id="halo" hidden></i><svg id="hand" viewBox="0 0 24 24"><path d="M4 2l15 11.5-6.6.9 3.8 7-3 1.6-3.7-7.1L4 20.5z" fill="#16324a" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg></div></div>
+        <div class="caption"><ol class="dots"></ol><div id="caption"><p>All 14 steps passed.</p></div></div>
+      </div>
+      <p class="after"><a class="button" href="#demo" data-t="hero.try">Break it yourself</a> <button type="button" id="show" class="js-only"><span data-t="hero.stop">Stop</span><span data-t="hero.again">Watch again</span></button></p>
+    </div>
+    <div class="do">
+      <div class="copyable"><pre translate="no"><code>npm install --save-dev mimicproof@alpha</code></pre></div>
       <p class="state" data-t="hero.status">Early test version. <a href="#status">Web tests run today.</a></p>
     </div>
   </section>
@@ -177,9 +189,9 @@
       <dt data-t="p3.condition">What was not true</dt>
       <dd data-said="pay-later" translate="no">Tap text="Pay": the element is not on the screen.</dd>
       <dt data-t="p3.similar">What looks similar</dt>
-      <dd data-said="pay-later" translate="no">- button name="Pay later" (424,424 432x50)</dd>
+      <dd data-said="pay-later" translate="no">- button name="Pay later" (420,410 440x51)</dd>
       <dt data-t="p3.before">What happened just before</dt>
-      <dd data-said="pay-later" translate="no">Last tapped: text name="Leave at the door" (424,290 432x30). No text on the screen has changed since</dd>
+      <dd data-said="pay-later" translate="no">Last tapped: text name="Leave at the door" (420,223 440x28). No text on the screen has changed since</dd>
       <dt data-t="p3.waited">How long it waited, and for what</dt>
       <dd data-said="pay-later" translate="no">Waited 10.0s (the element is not on the screen 10.0s)</dd>
       <dt data-t="p3.picture">Where to find the picture of the screen</dt>
@@ -197,8 +209,8 @@
     <figure>
       <img src="shots/cart.webp" width="480" height="252" alt="A cart with Apple and Banana, each with its own Remove button." loading="lazy" data-t="rules.alt">
       <pre data-said="cart" translate="no"><code><b>Tap text="Remove": more than one element matches. 2 candidates:</b>
-    - button name="Remove" (758,91 88x38)
-    - button name="Remove" (758,181 88x38)</code></pre>
+    - button name="Remove" (772,72 88x38)
+    - button name="Remove" (772,141 88x38)</code></pre>
     </figure>
   </div>
   <dl class="rules">
@@ -275,7 +287,7 @@ for (const [product, price] of Object.entries(prices)) {
   <div class="split">
     <h2 data-t="start.title">Run it yourself</h2>
     <div>
-      <p data-t="start.need">You need <a href="https://nodejs.org">Node.js 22.18 or later</a> and Chrome. MimicProof has been tried on Windows 10, but not yet on macOS or Linux.</p>
+      <p data-t="start.need">You need <a href="https://nodejs.org">Node.js 22.18 or later</a> and Chrome. MimicProof is made on Windows 10, and its web tests have been run on macOS and Linux too.</p>
       <p class="heads-up" data-t="start.alpha">This is an early test version (alpha). Commands and test files may still change.</p>
     </div>
   </div>
@@ -332,10 +344,10 @@ npm install</code></pre></div></div></li>
       <li data-t="st.why">Failures explained in the terminal, with a saved screenshot</li>
       <li data-t="st.lang">Messages in English and Korean</li>
       <li data-t="st.windows">Windows 10</li>
+      <li data-t="st.mac">macOS and Linux. MimicProof’s own 928 web tests were run once on each: 924 passed on macOS and 925 on Linux. The failures are being looked into</li>
     </ul>
     <h3 data-t="status.untried">Not tried yet</h3>
     <ul class="untried">
-      <li data-t="st.mac">macOS and Linux. The commands are on this page, but they have not been run there</li>
       <li data-t="st.proxy">Sites behind a company proxy or VPN</li>
       <li data-t="st.android">Android. The code is written and it builds, but it has not run on a device and is not in the npm package</li>
     </ul>
@@ -361,6 +373,23 @@ npm install</code></pre></div></div></li>
     </ul>
   </div>
 </section>
+<section class="band tint" id="questions">
+  <h2 data-t="ask.title">Before you try it</h2>
+  <dl class="rules">
+    <dt data-t="ask.free">Is it free?</dt>
+    <dd data-t="ask.free.a">Yes. MimicProof is open source under the Apache License 2.0. There is no paid version, and you do not need an account.</dd>
+    <dt data-t="ask.ai">Do I need AI, or an API key?</dt>
+    <dd data-t="ask.ai.a">No. MimicProof calls no AI while tests run, so there is no key to set up and nothing to pay for each run.</dd>
+    <dt data-t="ask.code">Do I have to write code?</dt>
+    <dd data-t="ask.code.a">Not much. A test is a short file in plain words, like the one at the top of this page. You do need a terminal to install it and run it.</dd>
+    <dt data-t="ask.app">Can it test phone apps?</dt>
+    <dd data-t="ask.app.a">Not yet. Today it tests websites in Chrome. Android and iPhone are <a href="#status">not ready</a>.</dd>
+    <dt data-t="ask.data">Where do my tests and screenshots go?</dt>
+    <dd data-t="ask.data.a">They stay on your computer, in the folder where you run the test. MimicProof opens your website and sends nothing to us.</dd>
+    <dt data-t="ask.help">Where do I ask a question or report a problem?</dt>
+    <dd data-t="ask.help.a"><a href="https://github.com/Kimchiun/mimicproof/issues">Open an issue on GitHub</a>, in English or Korean. You need a free GitHub account.</dd>
+  </dl>
+</section>
 </main>
 
 <footer>
@@ -370,6 +399,7 @@ npm install</code></pre></div></div></li>
     <li><a href="#words-to-learn" data-t="nav.words">The ten words</a></li>
     <li><a href="#start" data-t="nav.start">Run it yourself</a></li>
     <li><a href="#status" data-t="nav.status">What works today</a></li>
+    <li><a href="https://github.com/Kimchiun/mimicproof/issues" data-t="foot.ask">Questions and problems</a></li>
     <li><a href="https://github.com/Kimchiun/mimicproof" data-t="foot.source">Source code on GitHub</a></li>
     <li><a href="https://www.npmjs.com/package/mimicproof" data-t="foot.npm">Package on npm</a></li>
   </ul>
