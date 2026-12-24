@@ -137,6 +137,7 @@ for (const [lang, tag] of Object.entries(LANGS)) for (const width of [320, 768, 
   }
   await page.screenshot({ path: join(PREVIEW, `${lang}-${width}-full.png`), fullPage: true });
   if (width !== 1440) return;
+  check(await canonical(page) === `https://mimicproof.js.org/?lang=${lang}`, `${lang}: the canonical address is the one for this language`, await canonical(page));
   const words = translated[lang] = await page.evaluate((l) => (window as unknown as { MIMICPROOF_WORDS: Record<string, Record<string, string>> }).MIMICPROOF_WORDS[l]!, lang), source = await page.context().newPage();
   await source.goto(`${HOME}?lang=en`); const from = await english(source); await source.close();
   check(Object.keys(from).every((k) => words[k]) && Object.keys(words).every((k) => from[k] !== undefined), `${lang}: every text is translated, and no key is left over`, [...Object.keys(from).filter((k) => !words[k]), ...Object.keys(words).filter((k) => from[k] === undefined)].join(', '));
@@ -148,8 +149,16 @@ for (const [lang, tag] of Object.entries(LANGS)) for (const width of [320, 768, 
   await menu.click(); await page.locator('.langs a[lang=en]').click(); await page.waitForURL(/lang=en/); await page.waitForFunction(() => document.querySelector('#summary')?.textContent);
   check(await page.locator('h1').innerText().then((t) => t.includes('Green means it works.')), `${lang}: the menu leads back to English`);
 }, `${HOME}?lang=${lang}`));
+/** The address that search engines should list */
+const canonical = (page: Page) => page.evaluate(() => [...document.querySelectorAll<HTMLLinkElement>('link[rel=canonical]')].map((l) => l.href).join(' '));
 visits.push(() => visit('unknown language', { viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' }, async (page) => {
   await settle(page); check(await page.evaluate(() => document.documentElement.lang === 'en' && getComputedStyle(document.body).visibility === 'visible'), 'an unknown language shows English');
+  check(await canonical(page) === 'https://mimicproof.js.org/', 'the canonical address of the English page has no language in it', await canonical(page));
+  const preview = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll<HTMLMetaElement>('meta[property], meta[name]')].map((m) => [m.getAttribute('property') ?? m.name, m.content])));
+  const heading = await page.locator('h1').innerText();
+  check(preview['og:title'] === await page.title() && preview['og:description'] === preview.description && preview['og:image:alt'] === `MimicProof. ${heading.replace(/\s+/g, ' ').trim()}`, 'the link preview says the same as the page', JSON.stringify(preview));
+  const size = await page.evaluate(async (src) => { const i = new Image(); i.src = src; await i.decode(); return `${i.naturalWidth}x${i.naturalHeight}`; }, new URL(new URL(preview['og:image']!).pathname.slice(1), HOME).href);
+  check(size === `${preview['og:image:width']}x${preview['og:image:height']}` && size === '1200x630', 'the link preview picture is there, at the size it says', size);
 }, `${HOME}?lang=../x`));
 
 // Another language: replace every keyed text with a marker, and look for English that is left.

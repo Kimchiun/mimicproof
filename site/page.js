@@ -17,6 +17,8 @@
       if (el.tagName === 'META') el.content = said; else if (el.tagName === 'IMG') el.alt = said; else el.innerHTML = said;
     }
   }
+  const address = $(`link[hreflang="${document.documentElement.lang}"]`) ?? $('link[hreflang=x-default]');
+  document.head.append(Object.assign(document.createElement('link'), { rel: 'canonical', href: address.href }));
   document.documentElement.classList.remove('foreign');
   document.addEventListener('click', (e) => { if (!menu.contains(e.target)) menu.open = false; });
   menu.addEventListener('keydown', (e) => { if (e.key === 'Escape' && menu.open) { menu.open = false; $('summary', menu).focus(); } });

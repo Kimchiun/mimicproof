@@ -8,6 +8,7 @@ Double-click `index.html`. There is nothing to build, install or start, and the 
 | `words/` | The same words in Korean, Japanese and Chinese |
 | `style.css`, `page.js` | How it looks, and how the recorded runs are played back. No words in here |
 | `runs.js`, `shots/` | What the real tool printed and what the screen showed. Written by `tools/record.ts`, which films `examples/shop-web`; never edited by hand |
+| `share.png` | The picture next to a link to the page in chat apps. Drawn by `tools/share.ts` from the words and colors of the page |
 | `fonts/` | Three fonts, with their [source and licenses](fonts/SOURCE.md) |
 | `tests/` | The homepage tested with MimicProof itself |
 | `tools/` | For people who change the page. Visitors do not need it |
@@ -44,7 +45,9 @@ Test files and terminal output stay in English in every language, because they a
 
 ## Publishing
 
-The page is at https://mimicproof.vercel.app (Vercel project `mimicproof`). The old address, https://questproof.vercel.app, only sends people there (Vercel project `questproof`). Keep that project: without it, old links stop working.
+The page is at https://mimicproof.js.org (Vercel project `mimicproof`). The name comes from [js.org](https://js.org), in the line `mimicproof` of its `cnames_active.js`. Keep `// noCF` in that line: through Cloudflare, browsers stop with `ERR_TOO_MANY_REDIRECTS`. js.org does not allow sending people from there to another address.
+
+https://mimicproof.vercel.app sends people to the page, by a rule that `gather.ts` writes. The npm package links to it, so keep it. The first address, https://questproof.vercel.app, also only sends people on (Vercel project `questproof`). Keep that project: without it, old links stop working.
 
 Nothing is published automatically. To publish a change, run the checks above, then:
 
@@ -57,19 +60,16 @@ vercel deploy --prod --yes --project mimicproof
 Back in the repository, check the published page the same way as the file:
 
 ```sh
-node site/tools/check.ts https://mimicproof.vercel.app/
+node site/tools/check.ts https://mimicproof.js.org/
 ```
 
 `gather.ts` also writes the rules that make the browser refuse anything from outside the site. Publish from the gathered folder, not from `site/`: it has no Git history, so the names and addresses in it are not uploaded.
 
-## Before this version goes online
+## Before publishing a new version
 
-This branch describes the page for the day `mimicproof@alpha` is on npm and the repository is public. Publish it only after both are true, and after trying the steps under "On your own site" with the package from npm.
-
-- The page says the code is under the Apache License 2.0. Check that `LICENSE` is in the top folder and that `package.json` says `"license": "Apache-2.0"`.
+- The page describes the version on npm, not the code on `main`. Change it when that version is published.
 - Check the Node.js version in `start.need` against `engines` in `package.json`.
 
 ## Still to change on the page
 
 - Update the list under `status` when something on it changes. The README in the top folder is the reference.
-- Once the page has its own domain, add `<link rel="canonical">` and a picture for link previews (`og:image`). Both need the full address.
