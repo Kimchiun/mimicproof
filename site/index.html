@@ -259,7 +259,7 @@ for (const [product, price] of Object.entries(prices)) {
   <div class="split">
     <h2 data-t="start.title">Run it yourself</h2>
     <div>
-      <p data-t="start.need">You need <a href="https://nodejs.org">Node.js 22.18 or later</a> and Chrome.</p>
+      <p data-t="start.need">You need <a href="https://nodejs.org">Node.js 22.18 or later</a> and Chrome. MimicProof has been tried on Windows 10, but not yet on macOS or Linux.</p>
       <p class="heads-up" data-t="start.alpha">This is an early test version (alpha). Commands and test files may still change.</p>
     </div>
   </div>
@@ -283,6 +283,7 @@ steps:
     <li><p data-t="o4">Run your test. Add <code>--headed</code> to watch it in a browser window.</p>
       <div><div class="copyable"><pre translate="no"><code>npx mimicproof test first.yaml <span class="whole">--platform web</span></code></pre></div></div></li>
   </ol>
+  <p class="next" data-t="start.guides">Two guides go further. <a href="https://github.com/Kimchiun/mimicproof/blob/main/docs/guide/your-own-site.md">Testing your own site</a> covers logins, lists and text that changes. <a href="https://github.com/Kimchiun/mimicproof/blob/main/docs/guide/when-a-test-fails.md">When a test fails</a> helps you decide whether the app or the test is wrong.</p>
   <h3 data-t="start.shop">On the example shop</h3>
   <ol class="steps">
     <li><p data-t="s1">Get the code.</p>
@@ -314,10 +315,13 @@ npm install</code></pre></div></div></li>
       <li data-t="st.web">Web tests in Chrome, written in YAML or TypeScript</li>
       <li data-t="st.why">Failures explained in the terminal, with a saved screenshot</li>
       <li data-t="st.lang">Messages in English and Korean</li>
+      <li data-t="st.windows">Windows 10</li>
     </ul>
-    <h3 data-t="status.untried">Written, but not tried on a device</h3>
+    <h3 data-t="status.untried">Not tried yet</h3>
     <ul class="untried">
-      <li data-t="st.android">Android. The code is written and it builds, but it is not in the npm package yet</li>
+      <li data-t="st.mac">macOS and Linux. The commands are on this page, but they have not been run there</li>
+      <li data-t="st.proxy">Sites behind a company proxy or VPN</li>
+      <li data-t="st.android">Android. The code is written and it builds, but it has not run on a device and is not in the npm package</li>
     </ul>
     <h3 data-t="status.planned">Planned</h3>
     <ul class="planned">
@@ -334,6 +338,9 @@ npm install</code></pre></div></div></li>
       <li data-t="st.select">Choosing from a <code>&lt;select&gt;</code> list</li>
       <li data-t="st.upload">Uploading files</li>
       <li data-t="st.dialog">Answering OK in a <code>confirm()</code> dialog. MimicProof answers Cancel and says so</li>
+      <li data-t="st.same">Picking one of several buttons with the same name, unless it has its own ID or hidden name</li>
+      <li data-t="st.changes">Text with a part that changes, such as an order number. Check something next to it, or its ID</li>
+      <li data-t="st.sometimes">Closing a window only when it appears. It works if the window appears every time</li>
       <li data-t="st.hard">Noticing text that is there but too hard to read, such as nearly transparent or blurred text. It counts as visible today</li>
     </ul>
   </div>

@@ -235,6 +235,7 @@ q { quotes: none; font-weight: 700 }
 
 .heads-up { margin-top: 14px; padding: 12px 16px; border-left: 4px solid var(--ink); background: var(--card) }
 #start h3 { margin-top: 56px }
+.next { max-width: 62ch; padding-left: 48px }
 .steps { margin-top: 26px; counter-reset: step }
 .steps li { counter-increment: step; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 10px 64px; padding: 0 0 26px 48px }
 .steps li > div { margin-left: -22px }
@@ -304,7 +305,7 @@ footer .brand img { background: #fff; border-radius: 7px; padding: 3px }
   .finish { font-size: 20px }
   .same ul { gap: 16px }
   .words div { grid-template-columns: 1fr }
-  .steps li { padding-left: 42px }
+  .steps li, .next { padding-left: 42px }
   .slow td, .slow th + th { padding-left: 12px }
   .copyable { flex-direction: column; gap: 8px; padding-left: 12px }
   .typed .code .copyable:first-child .quiet { position: static }
