@@ -1,0 +1,179 @@
+// Checks the homepage in Chrome, opened as a file the way people open it. Usage: node site/tools/check.ts [address of the published page]
+// Takes pictures into preview/ and exits with 1 when something is wrong.
+import { mkdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { chromium, type BrowserContextOptions, type Page } from 'playwright';
+
+const SITE = join(import.meta.dirname, '..'), PREVIEW = join(SITE, 'preview'), HOME = process.argv[2] ? new URL(process.argv[2]).href : pathToFileURL(join(SITE, 'index.html')).href;
+const OURS = HOME.startsWith('file:') ? /^(file|data|blob):/ : new RegExp(`^(${RegExp.escape(new URL('/', HOME).href)}|data:|blob:)`);
+const problems: string[] = [], good: string[] = [];
+const check = (ok: boolean, what: string, detail = '') => void (ok ? good : problems).push(ok || !detail ? what : `${what}: ${detail}`);
+await mkdir(PREVIEW, { recursive: true });
+const browser = await chromium.launch({ channel: 'chrome' });
+let requests = 0;
+
+async function visit(name: string, options: BrowserContextOptions, work: (page: Page) => Promise<void>, url = HOME, before?: string): Promise<void> {
+  const context = await browser.newContext(options), page = (context.setDefaultTimeout(8000), await context.newPage()), outside: string[] = [], errors: string[] = [];
+  if (before) await page.addInitScript(before);
+  page.on('request', (r) => { requests++; if (!OURS.test(r.url())) outside.push(r.url()); });
+  page.on('requestfailed', (r) => errors.push(`${r.url()} did not load`));
+  page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(url);
+  await page.evaluate(() => document.fonts.ready);
+  await work(page);
+  check(!outside.length, `${name}: nothing is loaded from outside`, outside.join(', '));
+  check(!errors.length, `${name}: no errors in the console`, errors.join(' | '));
+  await context.close();
+}
+const settle = (page: Page) => page.waitForFunction(() => ['pass', 'fail'].includes(document.querySelector<HTMLElement>('.field')!.dataset.state!) && document.querySelector('#summary')!.textContent).catch(async (e) => {
+  throw new Error(`The run on the page did not end. ${JSON.stringify(await page.evaluate(() => ({ url: location.href, width: innerWidth, state: document.querySelector<HTMLElement>('.field')!.dataset.state, at: document.querySelector('.route li[data-state=now]')?.textContent, chosen: document.querySelector<HTMLInputElement>('[name=bug]:checked')!.value, summary: document.querySelector('#summary')!.textContent, focus: document.activeElement?.outerHTML.slice(0, 80) })))}`, { cause: e });
+});
+const pick = (page: Page, bug: string) => page.locator(`label:has([value=${bug}])`).click();
+const loadPictures = (page: Page) => page.evaluate(() => Promise.all([...document.images].map((i) => { i.loading = 'eager'; return i.decode(); })));
+
+/** Things that stick out sideways */
+const tooWide = () => {
+  const width = document.documentElement.clientWidth, out: string[] = [];
+  if (document.documentElement.scrollWidth > width) out.push(`the page is ${document.documentElement.scrollWidth} wide`);
+  for (const el of document.querySelectorAll<HTMLElement>('body *')) {
+    if (el.closest('.unseen, .skip, .flood, svg, [hidden]') || !el.offsetWidth) continue;
+    const r = el.getBoundingClientRect();
+    if (r.right > width + 1 || r.left < -1) out.push(`${el.tagName}.${el.className} ${Math.round(r.left)}..${Math.round(r.right)}`);
+    if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline' && !['TABLE', 'TBODY', 'TR', 'INPUT'].includes(el.tagName)) out.push(`the content of ${el.tagName}.${el.className} is cut: ${el.scrollWidth} in ${el.clientWidth}`);
+  }
+  return out.slice(0, 8);
+};
+/** Text below the contrast WCAG AA asks for: 4.5, or 3 for large text */
+const tooFaint = () => {
+  type C = [number, number, number, number];
+  const read = (s: string): C => { const n = s.match(/[\d.]+/g)!.map(Number); return [n[0]!, n[1]!, n[2]!, n[3] ?? 1]; };
+  const over = (a: C, b: C): C => [0, 1, 2].map((i) => a[i]! * a[3] + b[i]! * (1 - a[3])).concat(1) as C;
+  const light = (c: C) => { const [r, g, b] = c.slice(0, 3).map((v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!; };
+  const field = document.querySelector<HTMLElement>('.field')!, state = field.dataset.state, flood = state === 'pass' || state === 'fail' ? read(getComputedStyle(document.querySelector(state === 'pass' ? '.flood.go' : '.flood.stop')!).backgroundColor) : read(getComputedStyle(field).backgroundColor);
+  const out: string[] = []; let lowest = 99, seen = 0;
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n; (n = walk.nextNode());) {
+    const el = n.parentElement!, s = getComputedStyle(el);
+    if (!n.textContent!.trim() || !el.getClientRects().length || el.closest('.unseen, .skip, script, style')) continue;
+    let back: C | undefined, fade = 1; const layers: C[] = [];
+    for (let e: Element | null = el; e; e = e.parentElement) { const c = getComputedStyle(e), b = read(c.backgroundColor); fade *= Number(c.opacity); if (e === field || e.matches('.top')) { back = flood; break; } if (b[3] === 1) { back = b; break; } if (b[3]) layers.push(b); }
+    back = layers.reduceRight((under, l) => over(l, under), back ?? [255, 255, 255, 1]);
+    const ink = read(s.color); ink[3] *= fade;
+    const [a, b] = [light(over(ink, back)), light(back)].sort((x, y) => y - x) as [number, number], ratio = (a + 0.05) / (b + 0.05);
+    const size = parseFloat(s.fontSize), large = size >= 24 || (size >= 18.66 && Number(s.fontWeight) >= 700);
+    seen++; lowest = Math.min(lowest, ratio / (large ? 3 : 4.5));
+    if (ratio < (large ? 3 : 4.5)) out.push(`"${n.textContent!.trim().slice(0, 30)}" ${ratio.toFixed(2)}`);
+  }
+  return { out, seen, margin: lowest };
+};
+
+const visits: (() => Promise<void>)[] = [];
+for (const width of [320, 375, 768, 1440]) for (const colorScheme of ['light', 'dark'] as const) visits.push(() => visit(`${width} ${colorScheme}`, { viewport: { width, height: width < 400 ? 812 : width === 768 ? 1024 : 900 }, colorScheme }, async (page) => {
+  const name = `${width}-${colorScheme}`;
+  await settle(page); await loadPictures(page); await page.waitForTimeout(900);
+  await page.screenshot({ path: join(PREVIEW, `${name}-first.png`) });
+  for (const bug of ['ok', 'pay-later', 'veil-stuck', 'login-noop', 'crash']) {
+    if (bug !== 'ok') { await page.evaluate(() => { document.querySelector('#summary')!.textContent = ''; }); await pick(page, bug); await settle(page); await page.waitForTimeout(900); }
+    if (bug === 'pay-later') { await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' })); await page.screenshot({ path: join(PREVIEW, `${name}-broken.png`) }); }
+    const wide = await page.evaluate(tooWide), faint = await page.evaluate(tooFaint);
+    check(!wide.length, `${name}, ${bug}: nothing sticks out sideways`, wide.join('; '));
+    check(!faint.out.length && faint.seen > 100, `${name}, ${bug}: contrast is WCAG AA for ${faint.seen} pieces of text`, faint.out.join('; '));
+  }
+  await pick(page, 'ok'); await settle(page); await page.waitForTimeout(900);
+  await page.screenshot({ path: join(PREVIEW, `${name}-full.png`), fullPage: true });
+}));
+
+visits.push(() => visit('keyboard', { viewport: { width: 1440, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] }, async (page) => {
+  await settle(page);
+  const want = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('a, button, summary, input:checked')].filter((e) => e.checkVisibility()).map((e, i) => { e.dataset.n = String(i); return e.textContent!.trim() || (e as HTMLInputElement).value; }));
+  const got: string[] = [], noRing: string[] = [], small: string[] = [];
+  for (let i = 0; i < want.length + 3; i++) {
+    await page.keyboard.press('Tab');
+    const at = await page.evaluate(() => { const e = document.activeElement as HTMLElement, shown = e.matches('input') ? e.nextElementSibling! : e, s = getComputedStyle(shown), r = shown.getBoundingClientRect(); return { n: e.dataset.n, ring: s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2, small: r.height < 24 && !e.closest('p'), inside: r.bottom > 0 && r.top < innerHeight }; });
+    if (at.n === undefined || got.includes(at.n)) continue;
+    got.push(at.n); if (!at.ring || !at.inside) noRing.push(want[Number(at.n)]!); if (at.small) small.push(want[Number(at.n)]!);
+  }
+  check(got.length === want.length, `keyboard: Tab reaches all ${want.length} links and controls`, want.filter((_, i) => !got.includes(String(i))).join(', '));
+  check(got.every((n, i) => Number(n) === i), 'keyboard: the order is the reading order', got.join(' '));
+  check(!noRing.length, 'keyboard: the focused element is on the screen and has an outline', noRing.join(', '));
+  check(!small.length, 'keyboard: every target is at least 24 pixels high', small.join(', '));
+  await page.locator('[value=ok]').focus(); await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(() => document.querySelector<HTMLElement>('.field')!.dataset.state === 'fail');
+  check(await page.locator('.why pre').innerText().then((t) => t.includes('Pay later')), 'keyboard: an arrow key breaks the shop and shows the reason');
+  check(await page.locator('#result').innerText().then((t) => t.includes('the element is not on the screen')), 'the result is announced to screen readers');
+  await page.locator('.origin summary').focus(); await page.keyboard.press('Enter');
+  check(await page.locator('#terminal').isVisible(), 'keyboard: Enter opens the terminal output');
+  await page.locator('#start .copyable button').first().focus(); await page.keyboard.press('Enter');
+  check(await page.waitForFunction(() => document.querySelector('#start .copyable button')!.textContent === 'Copied', undefined, { timeout: 2000 }).then(() => page.evaluate(() => navigator.clipboard.readText())) === 'npm install --save-dev mimicproof@alpha', 'keyboard: Enter copies a command');
+}));
+
+visits.push(() => visit('less motion', { viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' }, async (page) => {
+  await pick(page, 'crash');
+  check(await page.evaluate(() => document.querySelector<HTMLElement>('.field')!.dataset.state) === 'fail', 'less motion: the result is there at once');
+  check(await page.evaluate(() => document.getAnimations().length === 0 && getComputedStyle(document.documentElement).scrollBehavior === 'auto'), 'less motion: nothing moves');
+}));
+
+visits.push(() => visit('no script', { viewport: { width: 1440, height: 900 }, javaScriptEnabled: false }, async (page) => {
+  check(await page.getByText('1 test: 1 passed, 0 failed').isVisible(), 'without JavaScript the page still shows its text');
+}));
+
+// Each translation: nothing is missing, and what must not change has not changed.
+const LANGS = { ko: 'ko', ja: 'ja', zh: 'zh-Hans' };
+/** The English text of each key, read from index.html */
+const english = async (page: Page) => page.evaluate(() => Object.fromEntries([...document.querySelectorAll<HTMLElement>('[data-t]')].map((e) => [e.dataset.t!, e.tagName === 'META' ? (e as HTMLMetaElement).content : e.tagName === 'IMG' ? (e as HTMLImageElement).alt : e.innerHTML])));
+/** Code, links, quotes from the tool and {braces}, in alphabetical order */
+const fixed = (s: string) => [...s.matchAll(/<code>.*?<\/code>|href="[^"]*"|<q data-said.*?<\/q>|\{\w+\}|\$4\.50|\.yaml/g)].map((m) => m[0]).sort().join(' ');
+const translated: Record<string, Record<string, string>> = {};
+for (const [lang, tag] of Object.entries(LANGS)) for (const width of [320, 768, 1440]) visits.push(() => visit(`${lang} ${width}`, { viewport: { width, height: 900 }, reducedMotion: 'reduce', colorScheme: width === 768 ? 'dark' : 'light' }, async (page) => {
+  await settle(page); await loadPictures(page);
+  check(await page.evaluate(() => document.documentElement.lang) === tag, `${lang} ${width}: the page says which language it is in`);
+  for (const bug of ['ok', 'crash']) {
+    await pick(page, bug); await page.waitForFunction((want) => document.querySelector<HTMLElement>('.field')!.dataset.state === want, bug === 'ok' ? 'pass' : 'fail');
+    const wide = await page.evaluate(tooWide), faint = await page.evaluate(tooFaint);
+    check(!wide.length, `${lang} ${width}, ${bug}: nothing sticks out sideways`, wide.join('; '));
+    check(!faint.out.length && faint.seen > 100, `${lang} ${width}, ${bug}: contrast is WCAG AA`, faint.out.join('; '));
+  }
+  await page.screenshot({ path: join(PREVIEW, `${lang}-${width}-full.png`), fullPage: true });
+  if (width !== 1440) return;
+  const words = translated[lang] = await page.evaluate((l) => (window as unknown as { MIMICPROOF_WORDS: Record<string, Record<string, string>> }).MIMICPROOF_WORDS[l]!, lang), source = await page.context().newPage();
+  await source.goto(`${HOME}?lang=en`); const from = await english(source); await source.close();
+  check(Object.keys(from).every((k) => words[k]) && Object.keys(words).every((k) => from[k] !== undefined), `${lang}: every text is translated, and no key is left over`, [...Object.keys(from).filter((k) => !words[k]), ...Object.keys(words).filter((k) => from[k] === undefined)].join(', '));
+  const changed = Object.keys(from).filter((k) => words[k] && fixed(from[k]!) !== fixed(words[k]!) && !(k === 's3.mac'));
+  check(!changed.length, `${lang}: code, links, quotes and {braces} are the same as in English`, changed.map((k) => `${k}: ${fixed(from[k]!)} / ${fixed(words[k]!)}`).join('; '));
+  const menu = page.locator('#language');
+  await menu.click(); check(await page.locator('.langs a').evaluateAll((all) => all.every((a) => a.checkVisibility())) && await page.locator('.langs a').count() === Object.keys(LANGS).length + 1, `${lang}: the menu shows every language`);
+  await page.keyboard.press('Escape'); check(!await page.locator('.langs a').first().evaluate((a) => a.checkVisibility()) && await page.evaluate(() => document.activeElement?.id) === 'language', `${lang}: Escape closes the menu`);
+  await menu.click(); await page.locator('.langs a[lang=en]').click(); await page.waitForURL(/lang=en/); await page.waitForFunction(() => document.querySelector('#summary')?.textContent);
+  check(await page.locator('h1').innerText().then((t) => t.includes('Green means it works.')), `${lang}: the menu leads back to English`);
+}, `${HOME}?lang=${lang}`));
+visits.push(() => visit('unknown language', { viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' }, async (page) => {
+  await settle(page); check(await page.evaluate(() => document.documentElement.lang === 'en' && getComputedStyle(document.body).visibility === 'visible'), 'an unknown language shows English');
+}, `${HOME}?lang=../x`));
+
+// Another language: replace every keyed text with a marker, and look for English that is left.
+const html = await readFile(join(SITE, 'index.html'), 'utf8');
+if (process.argv[2]) check(await fetch(HOME).then((r) => r.text()) === html, 'the published page is the same as index.html here');
+const keys = [...new Set([...html.matchAll(/data-t="([^"]+)"/g)].map((m) => m[1]!))];
+const fake = Object.fromEntries(keys.map((k) => [k, `@@ ${html.match(new RegExp(`data-t="${k.replaceAll('.', '\\.')}"[^>]*>([^\\n]*)`))?.[1]!.match(/\{\w+\}/g)?.join('') ?? ''}`]));
+visits.push(() => visit('another language', { viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' }, async (page) => {
+  const left = await page.evaluate(() => { const out: string[] = [], walk = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT); for (let n; (n = walk.nextNode());) if (/[A-Za-z]{2}/.test(n.textContent!) && !n.parentElement!.closest('script, style, [translate=no], code, .brand') && !n.textContent!.includes('@@')) out.push(n.textContent!.trim()); return out; });
+  check(!left.length, `another language: all ${keys.length} texts can be replaced`, left.join(' | '));
+}, `${HOME}?lang=zz`, `window.MIMICPROOF_WORDS = { zz: ${JSON.stringify(fake)} }`));
+
+await Promise.all(Array.from({ length: 8 }, async () => { for (let go; (go = visits.shift());) await go(); })); // eight pages at a time
+await browser.close();
+
+// What the page quotes must be what the tool printed.
+const recorded = JSON.parse((await readFile(join(SITE, 'runs.js'), 'utf8')).replace(/^[\s\S]*?= /, '').replace(/;\s*$/, '')) as Record<'runs' | 'others', Record<string, { out: string }>>;
+const text = (s: string) => s.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim(), quotes = [...html.matchAll(/<(\w+) (?:class="[^"]*" )?data-said="([^"]+)"[^>]*>([\s\S]*?)<\/\1>/g)];
+for (const [lang, words] of Object.entries(translated)) for (const m of Object.values(words).join('\n').matchAll(/data-said="([^"]+)"[^>]*>([^<]*)</g)) check(({ ...recorded.runs, ...recorded.others })[m[1]!]!.out.includes(m[2]!), `${lang}: "${m[2]}" is quoted from the run "${m[1]}"`);
+const hangul = new Set(await readFile(join(SITE, 'fonts/korean-letters.txt'), 'utf8')), without = [...new Set(Object.values(translated.ko!).join('').match(/[\uac00-\ud7a3]/g))].filter((c) => !hangul.has(c));
+check(!without.length, 'the Korean font has every letter the page uses', `run letters.py again for ${without.join('')}`);
+for (const [, , run, said] of quotes) { const out = ({ ...recorded.runs, ...recorded.others })[run!]!.out; for (const line of text(said!).split('\n')) check(out.includes(line.trim()), `quoted from the run "${run}": ${line.trim().slice(0, 40)}`, 'the tool did not print this'); }
+check(quotes.length === html.match(/data-said=/g)!.length, 'every quote was checked', `${quotes.length} of ${html.match(/data-said=/g)!.length}`);
+
+console.log(`${good.length} checks passed, ${problems.length} failed. ${requests} files loaded, all from ${HOME.startsWith('file:') ? 'this folder' : HOME} unless listed below. Pictures: ${PREVIEW}`);
+for (const p of problems) console.log(`  FAIL  ${p}`);
+process.exitCode = problems.length ? 1 : 0;

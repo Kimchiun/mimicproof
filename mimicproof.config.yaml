@@ -1,0 +1,7 @@
+apps:
+  shop:
+    web:
+      url: http://127.0.0.1:4600/
+    android:
+      package: dev.mimicproof.shop
+      apk: android/shop/build/outputs/apk/debug/shop-debug.apk

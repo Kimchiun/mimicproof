@@ -1,0 +1,15 @@
+name: A customer can order a banana
+app: shop
+steps:
+  - open: { reset: true }
+  - use: login.yaml
+  - expect: { visible: Products }
+  - tap: Banana
+  - expect: { visible: { id: price }, text: $4.50 }
+  - tap: Order
+  - type: { into: Recipient, text: Alex Kim }
+  - type: { into: Address, text: 1 Main Street }
+  - tap: Leave at the door
+  - expect: { visible: { role: checkbox, name: Leave at the door }, checked: true }
+  - tap: Pay
+  - expect: { visible: Your order is complete }

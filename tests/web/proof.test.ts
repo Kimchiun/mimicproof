@@ -1,0 +1,276 @@
+import '../ko.ts';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import type { App } from '../../src/core/engine.ts';
+import { runSteps } from '../../src/core/run.ts';
+import { failsWith, lab } from './pages.ts';
+
+// What has to be checked before we can say that it worked.
+let web: Awaited<ReturnType<typeof lab>>, outDir = '';
+before(async () => { web = await lab(); outDir = await mkdtemp(join(tmpdir(), 'mimicproof-')); });
+after(async () => { await web.close(); await rm(outDir, { recursive: true, force: true }); });
+
+type Move = (a: App) => Promise<unknown>;
+/** Opens a screen and runs the steps one after another. With code, they run as one function, like a test written in TypeScript. */
+const run = async (html: string, moves: Move[], { timeoutMs = 600, code = false } = {}) => {
+  await web.show(html, 100).catch(() => undefined);
+  const all: Move[] = [(a) => a.open({ reset: true }), ...moves];
+  const steps = code ? [{ title: '시험', code, run: async (a: App) => { for (const m of all) await m(a); } }] : all.map((m, i) => ({ title: `단계 ${i}`, run: async (a: App) => { await m(a); } }));
+  return runSteps('시험', steps, { web: { url: web.url } }, web.driver, { timeoutMs, outDir });
+};
+const tap = (text: string): Move => (a) => a.tap({ text }), see = (text: string): Move => (a) => a.expect({ visible: { text } }), gone = (text: string): Move => (a) => a.expect({ notVisible: { text } });
+const CART = '<h1>장바구니</h1><ul id="l"><li id="a">사과</li><li>바나나</li><li>포도</li></ul>';
+const button = (words: string, js: string) => `<button onclick="${js}">${words}</button>`;
+
+test('Passes when what was deleted is gone and the rest is still there', async () => {
+  for (const moves of [[see('바나나'), gone('사과')], [gone('사과'), see('바나나')]]) {
+    const r = await run(CART + button('삭제', 'a.remove()'), [tap('삭제'), ...moves]);
+    assert.equal(r.status, 'passed', JSON.stringify(r));
+    assert.deepEqual([r.flaws, r.notes], [[], []]);
+  }
+});
+
+for (const [what, js] of [
+  ['the screen turns white', "document.body.innerHTML=''"],
+  ['it becomes the login screen', "document.body.innerHTML='<h1>로그인</h1>'"],
+  ['it turns white a little later', "a.remove();setTimeout(()=>document.body.innerHTML='',250)"],
+] as const) test(`Fails when what should stay is missing, even if the item is gone: ${what}`, async () => {
+  for (const moves of [[see('바나나'), gone('사과')], [gone('사과'), see('바나나')]]) {
+    const r = await run(CART + button('삭제', js), [tap('삭제'), ...moves]);
+    assert.equal(r.status, 'failed', JSON.stringify(r));
+    assert.match(r.steps.at(-1)!.error!, /바나나/);
+  }
+});
+
+test('A step that only checks "not visible" fails even in the middle, and shows which text to add', async () => {
+  const r = await run(`${CART}<div id="m"></div>${button('삭제', "a.remove();m.textContent='삭제했습니다'")}${button('주문', "m.textContent='주문 완료'")}`, [tap('삭제'), gone('사과'), tap('주문'), see('주문 완료')]);
+  assert.equal(r.status, 'failed');
+  assert.ok(r.steps.every((s) => s.error === undefined), 'runs to the end');
+  assert.equal(r.flaws.length, 1);
+  assert.match(r.flaws[0]!, /삭제" 뒤에 안 보이는 것만 확인함[\s\S]*지금 화면에 있는 것: "바나나", "포도"[\s\S]*그 뒤에 나타난 글자: "삭제했습니다"/);
+  assert.doesNotMatch(r.flaws[0]!, /장바구니/); // A title often stays even when the screen is broken.
+});
+
+test('The same holds for a check of only "not visible" right after opening the app', async () => {
+  assert.match((await run(CART, [gone('오류')])).flaws.join(), /안 보이는 것만 확인함[\s\S]*"사과"/);
+  assert.match((await run('', [gone('오류')])).flaws.join(), /화면에 있어야 하는 것도 하나 확인해야 함/);
+});
+
+for (const [what, js] of [
+  ['an error that appears late', "setTimeout(()=>m.textContent='저장하지 못했습니다',300)"],
+  ['removed first, then put back', "m.textContent='';setTimeout(()=>m.textContent='저장하지 못했습니다',300)"],
+] as const) test(`Keeps watching instead of stopping at the first match: ${what}`, async () => {
+  const r = await run(`<p>설정</p><p id="m">${what === 'an error that appears late' ? '' : '저장하지 못했습니다'}</p>${button('저장', js)}`, [tap('저장'), see('설정'), gone('저장하지 못했습니다')]);
+  assert.equal(r.status, 'failed', JSON.stringify(r));
+  assert.match(r.steps.at(-1)!.error!, /보이면 안 되는 요소가 보임/);
+});
+
+test('Watches only once after the same action', async () => {
+  const r = await run(CART + button('삭제', 'a.remove()'), [tap('삭제'), see('바나나'), gone('사과'), gone('배'), gone('감')], { timeoutMs: 1_000 });
+  assert.equal(r.status, 'passed', JSON.stringify(r));
+  assert.ok(r.watchedMs > 700 && r.watchedMs <= 1_100, String(r.watchedMs));
+  assert.ok(r.steps.slice(-2).every((s) => s.ms < 500), JSON.stringify(r.steps));
+});
+
+test('When something confirmed as gone comes back, a later check notices', async () => {
+  const r = await run(`${CART}<p id="m"></p>${button('삭제', "a.hidden=true;setTimeout(()=>{a.hidden=false;m.textContent='최근 본 상품'},900)")}`, [tap('삭제'), see('바나나'), gone('사과'), see('최근 본 상품')]);
+  assert.equal(r.status, 'failed', JSON.stringify(r));
+  assert.match(r.steps.at(-1)!.error!, /사라졌던 text="사과"이\(가\) 다시 보임/);
+});
+
+test('A message that goes away by itself still counts as shown', async () => {
+  const r = await run(`${CART}<p id="m"></p>${button('삭제', "a.remove();m.textContent='삭제했습니다';setTimeout(()=>m.textContent='',300)")}`, [tap('삭제'), see('삭제했습니다'), gone('사과')]);
+  assert.equal(r.status, 'passed', JSON.stringify(r));
+  assert.deepEqual(r.notes, []);
+});
+
+const TOAST = (ms: number) => `<p id="m" hidden>장바구니에 담았습니다</p><ul id="l"><li>우산 ${button('우산 담기', 'say()')}</li><li>장화 ${button('장화 담기', 'say()')}</li><li>모자</li></ul><script>let t;say=()=>{m.hidden=false;clearTimeout(t);t=setTimeout(()=>{m.hidden=true},${ms})}</script>`;
+test('Messages that go away by themselves do not make it fail, even when the same one appears again and again', async () => {
+  const added = see('장바구니에 담았습니다'), moves = [tap('우산 담기'), added, tap('장화 담기'), added, gone('담지 못했습니다')];
+  const r = await run(TOAST(500), moves, { timeoutMs: 1_200 });
+  assert.equal(r.status, 'passed', JSON.stringify(r));
+  // We do not know whether the second one worked. That is the only thing reported.
+  assert.equal(r.notes.length, 1, JSON.stringify(r.notes));
+  assert.match(r.notes[0]!, /장화 담기" 뒤에 확인한 것이 모두 그 전부터 맞아 있어서/);
+  // The same holds if the first message was not checked.
+  assert.equal((await run(TOAST(500), moves.toSpliced(1, 1), { timeoutMs: 1_200 })).status, 'passed');
+});
+
+// Text checked right after opening the app has gone away.
+const BUSY = '불러오는 중', SIGN = '<h1>로그인</h1><p>아이디</p><p>비밀번호</p>', NAV = '<nav><a href="#">홈</a> <a href="#">주문</a></nav>';
+for (const [what, first, then, words, ok] of [
+  ['only "Loading", then the content', BUSY, '<h1>상점</h1><p>우산</p>', BUSY, true],
+  ['a header and "Loading"', `<h1>상점</h1>${NAV}<p>${BUSY}</p>`, `<h1>상점</h1>${NAV}<p>우산</p><p>장화</p>`, BUSY, true],
+  ['the name stays from the logo screen', `<h1>상점</h1><p>${BUSY}</p>`, `<header>상점 ${NAV}</header><p>우산</p>`, BUSY, true],
+  ['a greeting goes away', '<h1>상점</h1><p>우산</p><p>환영합니다</p>', '<h1>상점</h1><p>우산</p>', '환영합니다', true],
+  ['Bug: the orders become the login screen', '<h1>주문 내역</h1><p>우산 1개</p>', SIGN, '주문 내역', false],
+  ['Bug: the orders become an error screen', '<h1>주문 내역</h1><p>우산 1개</p>', '<h1>문제가 생겼습니다</h1><p>다시 시도해 주세요</p>', '주문 내역', false],
+  ['Bug: the title and "Loading" become the login screen', `<h1>주문</h1><p>${BUSY}</p>`, SIGN, BUSY, false],
+  ['Bug: it turns into a white screen', '<h1>주문 내역</h1><p>우산 1개</p>', '', '주문 내역', false],
+] as const) test(`Text checked right after opening goes away: ${what}`, async () => {
+  const r = await run(`<div id="z">${first}</div><script>setTimeout(()=>{z.innerHTML=${JSON.stringify(then)}},500)</script>`, [see(words), gone('불러오지 못했습니다')], { timeoutMs: 1_200 });
+  assert.equal(r.status, ok ? 'passed' : 'failed', JSON.stringify(r));
+  assert.equal(r.notes.some((n) => /지켜보는 동안 사라짐/.test(n)), ok, r.notes.join());
+});
+
+test('On a screen that turned white, says that the screen is empty', async () => {
+  for (const next of [see('주문 완료'), tap('확인')]) {
+    const r = await run(`<h1>장바구니</h1>${button('주문', "document.body.innerHTML=''")}`, [tap('주문'), next]);
+    assert.match(r.steps.at(-1)!.error!, /화면이 비어 있음/);
+  }
+  const r = await run(`<h1>장바구니</h1>${button('주문', "document.body.innerHTML='<p>처리 중</p>'")}`, [tap('주문'), see('주문 완료')]);
+  assert.doesNotMatch(r.steps.at(-1)!.error!, /비어 있음/);
+});
+
+for (const [what, html, words] of [
+  ['a greeting that shows briefly', `<p id="m">환영합니다</p>${CART}<script>setTimeout(()=>m.remove(),300)</script>`, '환영합니다'],
+  ['a loading screen', '<div id="m"><p>불러오는 중</p></div><script>setTimeout(()=>{m.innerHTML="<h1>주문 내역</h1><p>바나나</p>"},300)</script>', '불러오는 중'],
+] as const) test(`When only text that shows briefly after opening was checked, leaves a note instead of failing: ${what}`, async () => {
+  const r = await run(html, [see(words), gone('불러오지 못했습니다')], { timeoutMs: 900 });
+  assert.equal(r.status, 'passed', JSON.stringify(r));
+  assert.match(r.notes.join(), new RegExp(`"${words}"은\\(는\\) 확인할 때는 있었지만`));
+});
+
+for (const [what, spot] of [['the same element', "m.textContent='담지 못했습니다'"], ['a new element in the same box', "m.parentElement.innerHTML='<p>담지 못했습니다</p>'"]] as const) test(`Other text in place of a message does not count as the message going away by itself: ${what}`, async () => {
+  const toast = (again: string) => `m.textContent='담았습니다';${again}`;
+  // If one more is added while the first message is still showing, there is no more text than before.
+  const r = await run(`<p>상품</p><div><p id="m">&nbsp;</p></div>${button('우산 담기', toast(''))}${button('장화 담기', toast(`setTimeout(()=>{${spot}},300)`).replaceAll('"', '&quot;').replaceAll("'", '&#39;'))}`, [tap('우산 담기'), see('담았습니다'), tap('장화 담기'), see('담았습니다'), gone('오류')], { timeoutMs: 900 });
+  assert.equal(r.status, 'failed', JSON.stringify(r));
+});
+
+for (const [what, js, opens] of [
+  ['it turns white', "document.body.innerHTML=''", true],
+  ['it becomes the login screen', "document.body.innerHTML='<h1>로그인해 주세요</h1>'", true],
+  ['the row checked with it is deleted too', "l.children[0].remove()", false],
+] as const) test(`A bug where checked text goes away still fails: ${what}`, async () => {
+  const late = `setTimeout(()=>{${js}},400)`;
+  // A list reached from another screen.
+  const r = await run(`<div id="r"><h1>처음</h1>${button('목록', 'r.innerHTML=t.innerHTML')}</div><template id="t">${CART}${button('삭제', `a.remove();${late.replaceAll("'", '&quot;')}`)}</template>`, [tap('목록'), see('바나나'), tap('삭제'), see('바나나'), gone('사과')], { timeoutMs: 1_200 });
+  assert.equal(r.status, 'failed', JSON.stringify(r));
+  assert.match(r.steps.at(-1)!.error!, /바나나"도 이제 화면에 없음/);
+  if (!opens) return;
+  const o = await run(`${CART}<script>${late}</script>`, [see('바나나'), gone('불러오지 못했습니다')], { timeoutMs: 1_200 });
+  assert.equal(o.status, 'failed', JSON.stringify(o));
+});
+
+test('After scrolling too, "not visible" has to hold together with "visible"', async () => {
+  const swipe: Move = (a) => a.swipe('up'), html = `${CART}<div style="height:2000px"></div><p>끝</p>`, white = `${html}<script>addEventListener('scroll',()=>{document.body.innerHTML=''},{once:true})</script>`;
+  const r = await run(white, [see('바나나'), swipe, gone('사과')]);
+  assert.equal(r.status, 'failed', JSON.stringify(r));
+  assert.match(r.flaws.join(), /밀기|스와이프/);
+  assert.equal((await run(html, [see('바나나'), swipe, see('끝'), gone('저장하지 못했습니다')])).status, 'passed');
+  // What was not confirmed before scrolling is not made up for by a check after it.
+  assert.equal((await run(html, [gone('저장하지 못했습니다'), swipe, see('끝')])).status, 'failed');
+});
+
+test('A test can see something appear and then wait for it to go away', async () => {
+  const r = await run('<p id="m">불러오는 중</p><script>setTimeout(()=>{m.outerHTML="<h1>주문 내역</h1><p>바나나</p>"},400)</script>', [see('불러오는 중'), gone('불러오는 중'), see('바나나'), gone('오류')], { timeoutMs: 1_000 });
+  assert.equal(r.status, 'passed', JSON.stringify(r));
+});
+
+test('A test can wait for something to go away and appear again', async () => {
+  const r = await run(`<p>설정</p><b id="m">켜짐</b>${button('다시 연결', "m.textContent='끊김';setTimeout(()=>m.textContent='켜짐',900)")}`, [tap('다시 연결'), see('설정'), gone('켜짐'), see('켜짐')], { timeoutMs: 800 });
+  assert.equal(r.status, 'passed', JSON.stringify(r));
+});
+
+test('Checking for 0 elements is the same as checking "not visible"', async () => {
+  const none: Move = (a) => a.expect({ visible: { text: '저장하지 못했습니다' }, count: 0 });
+  assert.match((await run(CART, [none])).flaws.join(), /안 보이는 것만 확인함/);
+  const r = await run(`<p>설정</p><p id="m"></p>${button('저장', "setTimeout(()=>m.textContent='저장하지 못했습니다',300)")}`, [tap('저장'), see('설정'), none]);
+  assert.equal(r.status, 'failed');
+});
+
+for (const [what, js, check, told] of [
+  ['a button that does nothing', '', see('장바구니'), true],
+  ['new text appears', "m.textContent='담았습니다'", see('담았습니다'), false],
+  ['one more of the same text appears', "l.append(Object.assign(document.createElement('li'),{textContent:'포도'}))", (a: App) => a.expect({ visible: { text: '포도' }, count: 2 }), false],
+  ['the count stays the same', '', (a: App) => a.expect({ visible: { text: '포도' }, count: 1 }), true],
+  ['it gets selected', "c.checked=true", (a: App) => a.expect({ visible: { id: 'c' }, checked: true }), false],
+  ['it was selected before', 'c.checked=true', (a: App) => a.expect({ visible: { id: 'd' }, checked: true }), true],
+  ['the text changes', "n.textContent='1'", (a: App) => a.expect({ visible: { id: 'n' }, text: '1' }), false],
+] as const) test(`Leaves a note when every check was already true before the tap: ${what}`, async () => {
+  const r = await run(`${CART}<b data-testid="n" id="n">0</b><p id="m"></p><label><input type="checkbox" id="c" data-testid="c">포장</label><label><input type="checkbox" data-testid="d" checked>선물</label>${button('담기', js)}`, [tap('담기'), check]);
+  assert.equal(r.status, 'passed', JSON.stringify(r));
+  assert.equal(r.notes.length, told ? 1 : 0, JSON.stringify(r.notes));
+  if (told) assert.match(r.notes[0]!, /담기" 뒤에 확인한 것이 모두 그 전부터 맞아 있어서/);
+});
+
+test('A button text that becomes "Copied" and changes back is a message that goes away by itself', async () => {
+  const copy = button('복사', "this.textContent='복사됨';clearTimeout(window.t);window.t=setTimeout(()=>{this.textContent='복사'},700)");
+  const r = await run(`<p>내 링크</p><p>주소</p><div data-testid="c">${copy.replace('<button', '<button data-testid="b"')}</div>`, [(a) => a.tap({ id: 'b' }), see('복사됨'), (a) => a.tap({ id: 'b' }), see('복사됨'), gone('복사하지 못했습니다')], { timeoutMs: 1_000 });
+  assert.equal(r.status, 'passed', JSON.stringify(r));
+});
+
+const FAR = '<div style="height:1800px"></div>', PRICE = '<section id="price"><h2>요금 안내</h2><p>한 달 9,000원</p></section>';
+for (const [what, html, words, see2, told] of [
+  ['the link goes to the prices', `<a href="#price">요금</a>${FAR}${PRICE}${FAR}`, '요금', '요금 안내', false],
+  ['it moves smoothly', `<style>html{scroll-behavior:smooth}</style><a href="#price"><b>요금</b></a>${FAR}${PRICE}${FAR}`, '요금', '요금 안내', false],
+  ['a script moves it under a sticky menu', `<nav style="position:sticky;top:0;background:#fff"><a href="#price" onclick="event.preventDefault();price.scrollIntoView({behavior:'smooth'})">요금</a></nav>${FAR}${PRICE}${FAR}`, '요금', '요금 안내', false],
+  ['from the bottom to the top', `<h1 id="top">처음 화면</h1>${FAR}<a href="#top">맨 위로</a>`, '맨 위로', '처음 화면', false],
+  ['Bug: the name of the place is wrong and nothing moves', `<a href="#prices">요금</a>${FAR}${PRICE}${FAR}`, '요금', '요금 안내', true],
+  ['Bug: it goes to another place', `<a href="#faq">요금</a>${FAR}${PRICE}${FAR}${FAR}<h2 id="faq">자주 묻는 것</h2>${FAR}`, '요금', '요금 안내', true],
+  ['Bug: the address is # and it only goes to the top', `<h1>장바구니</h1>${FAR}<a href="#">주문하기</a>${FAR}`, '주문하기', '장바구니', true],
+  ['Bug: the button does not react', `<button>요금</button>${FAR}${PRICE}`, '요금', '요금 안내', true],
+  ['it is on the screen from the start', `<a href="#price">요금</a>${PRICE}`, '요금', '요금 안내', true],
+] as const) test(`A link to another place on the same screen: ${what}`, async () => {
+  const r = await run(html, [tap(words), see(see2)], { timeoutMs: 3_000 });
+  assert.equal(r.status, 'passed', JSON.stringify(r));
+  assert.equal(r.notes.length, told ? 1 : 0, JSON.stringify(r.notes));
+});
+
+test('When an earlier message is still there, says that the result of the second tap is unknown', async () => {
+  const again = await run(`<p id="m"></p>${button('주문', "m.textContent='주문 완료'")}${button('닫기', "m.textContent=''")}<p>상품</p>`, [tap('주문'), see('주문 완료'), tap('주문'), see('주문 완료')]);
+  assert.match(again.notes.join(), /전부터 맞아 있어서/);
+  const closed = await run(`<p id="m"></p>${button('주문', "m.textContent='주문 완료'")}${button('닫기', "m.textContent=''")}<p>상품</p>`, [tap('주문'), see('주문 완료'), tap('닫기'), see('상품'), gone('주문 완료'), tap('주문'), see('주문 완료')]);
+  assert.deepEqual([closed.status, closed.notes], ['passed', []]);
+});
+
+test('Does not say "already true" for checks after typing and scrolling', async () => {
+  const r = await run(`<label>이름 <input></label><p>안내</p><div style="height:2000px"></div><p>끝</p>`, [(a) => a.type({ field: '이름' }, '김하늘'), see('안내'), (a) => a.scrollTo({ text: '끝' }), see('끝')]);
+  assert.deepEqual([r.status, r.flaws, r.notes], ['passed', [], []]);
+});
+
+test('It is not a pass when it could not tell whether everything checked is visible', async () => {
+  // Text covered by an image file. It is outside the screen, so a picture cannot show it either.
+  const html = `<div style="height:300px;overflow:auto"><div style="height:900px"></div><div style="position:relative;width:300px;height:60px">주문 완료<img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Canimate/%3E%3C/svg%3E" style="position:absolute;inset:0;width:100%;height:100%"></div></div><p>안내</p>`;
+  const r = await run(html, [see('주문 완료')]);
+  assert.match(r.notes.join(), /확인하지 못함/);
+  assert.equal(r.status, 'failed');
+  assert.match(r.flaws.join(), /제대로 확인한 것이 없습니다[\s\S]*확인하지 못함/);
+  assert.equal((await run(html, [see('주문 완료'), see('안내')])).status, 'passed');
+});
+
+for (const [what, moves, words] of [
+  ['a step in the middle', [(a: App) => { void a.tap({ text: '삭제' }); return Promise.resolve(); }, see('바나나')], /끝나기를 기다리지 않고 넘어간 단계가 있음: 탭 text="삭제"/],
+  ['the last step', [(a: App) => { void a.expect({ visible: { text: '없는 글자' } }); return Promise.resolve(); }], /끝나기를 기다리지 않고 넘어간 단계가 있음: 검증 text="없는 글자"/],
+] as const) test(`Does not pass when await is missing: ${what}`, async () => {
+  const r = await run(CART + button('삭제', 'a.remove()'), [...moves], { code: true });
+  assert.equal(r.status, 'blocked', JSON.stringify(r));
+  assert.match(r.steps[0]!.error!, words);
+});
+
+test('Keeps errors inside the tool apart from failures of the app, and counts a crashed screen as a failure', async () => {
+  const r = await run(CART, [see('사과'), async () => { await web.inPage('(window.__uiTestAgent.read=()=>{throw new RangeError("안쪽 오류")},void 0)'); await new Promise((r) => setTimeout(r, 100)); }, see('바나나')]);
+  assert.equal(r.status, 'blocked', JSON.stringify(r));
+  assert.match(r.steps.at(-1)!.error!, /MimicProof 안에서 오류가 나서[\s\S]*안쪽 오류/);
+  const own = await run(CART, [() => { throw new TypeError('테스트의 잘못'); }], { code: true });
+  assert.deepEqual([own.status, own.steps[0]!.error], ['failed', 'TypeError: 테스트의 잘못']);
+});
+
+test('A crashed screen is a failure, not an error of the tool', async () => {
+  const own = await lab();
+  try {
+    await own.show(CART);
+    const r = await runSteps('시험', [{ title: '열기', run: (a) => a.open({ reset: true }) }, { title: '죽음', run: async () => { await own.driver['page']!.goto('chrome://crash').catch(() => undefined); } }, { title: '확인', run: (a) => a.expect({ visible: { text: '사과' } }) }], { web: { url: own.url } }, own.driver, { timeoutMs: 600, outDir });
+    assert.equal(r.status, 'failed', JSON.stringify(r));
+  } finally { await own.close(); }
+});
+
+test('"Not visible" is decided after watching, also when a step is called directly', async () => {
+  const app = await web.show(`<p>설정</p><p id="m"></p>${button('저장', "setTimeout(()=>m.textContent='실패',200)")}`, 600);
+  await app.tap({ text: '저장' });
+  await failsWith(app.expect({ notVisible: { text: '실패' } }), 'matches');
+});

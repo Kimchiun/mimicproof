@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="email" type="id" />
+    <item name="x_email" type="id" />
+    <item name="password" type="id" />
+    <item name="x_password" type="id" />
+    <item name="login" type="id" />
+    <item name="x_login" type="id" />
+    <item name="login_error" type="id" />
+    <item name="x_login_error" type="id" />
+    <item name="product_apple" type="id" />
+    <item name="x_product_apple" type="id" />
+    <item name="product_banana" type="id" />
+    <item name="x_product_banana" type="id" />
+    <item name="product_grape" type="id" />
+    <item name="x_product_grape" type="id" />
+    <item name="product_name" type="id" />
+    <item name="x_product_name" type="id" />
+    <item name="price" type="id" />
+    <item name="x_price" type="id" />
+    <item name="order" type="id" />
+    <item name="x_order" type="id" />
+    <item name="recipient" type="id" />
+    <item name="x_recipient" type="id" />
+    <item name="address" type="id" />
+    <item name="x_address" type="id" />
+    <item name="leave_at_door" type="id" />
+    <item name="x_leave_at_door" type="id" />
+    <item name="total" type="id" />
+    <item name="x_total" type="id" />
+    <item name="pay" type="id" />
+    <item name="x_pay" type="id" />
+    <item name="cancel" type="id" />
+    <item name="x_cancel" type="id" />
+    <item name="done" type="id" />
+    <item name="x_done" type="id" />
+    <item name="veil" type="id" />
+</resources>

@@ -1,0 +1,9 @@
+node_modules/
+spikes/tools/
+*.log
+.mimicproof/
+dist/
+android/.gradle/
+android/**/build/
+android/local.properties
+.kotlin/

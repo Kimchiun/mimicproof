@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="mimicproof agent" android:allowBackup="false" />
+    <!-- Instrumentation that targets itself. The app under test is not modified. -->
+    <instrumentation android:name=".Agent" android:targetPackage="dev.mimicproof.agent" />
+</manifest>

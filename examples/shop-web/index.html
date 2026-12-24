@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Example Shop</title>
+<style>
+  * { box-sizing: border-box }
+  body { font: 16px/1.4 "Segoe UI", system-ui, sans-serif; margin: 0; background: #f1e6d3; color: #2b1630 }
+  h1, p { margin: 0 } h1 { font-size: 30px; line-height: 1.15; font-weight: 700; letter-spacing: -.02em }
+  header { max-width: 480px; margin: 0 auto; padding: 14px 24px; display: flex; align-items: center; gap: 10px; background: #fffdf8; font-weight: 700 }
+  header svg { width: 30px; height: 30px } header svg:last-child { margin-left: auto; width: 26px; height: 26px }
+  main { max-width: 480px; min-height: 100vh; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; gap: 14px; background: #fffdf8 }
+  header + main { min-height: calc(100vh - 58px); padding-top: 8px }
+  main.flip { flex-direction: column-reverse; max-width: 640px; min-height: 0 }
+  .art { display: grid; place-items: center; border-radius: 20px; background: #ffd45c } .art svg { width: 100%; height: 100%; display: block }
+  .art.apple { background: #ffd3c4 } .art.banana { background: #ffd45c } .art.grape { background: #ddd0f7 }
+  .front { height: 132px; margin: -24px -24px 2px; border-radius: 0; grid-template-columns: repeat(3, 108px); justify-content: center; align-items: end; overflow: hidden }
+  .front svg { height: 100px; margin-bottom: -4px } .front svg:nth-child(2) { height: 124px; width: 124px; margin-left: -8px }
+  .big { height: 300px } .big svg { width: 230px; height: 230px }
+  .shelf { display: grid; grid-template-columns: 1fr 1fr; gap: 14px }
+  .card { display: grid; grid-template-columns: 1fr auto; gap: 8px 6px; padding: 0 0 6px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer }
+  .card .art { grid-column: 1 / -1; height: 172px } .card .art svg { height: 136px } .card:last-child:nth-child(odd) { grid-column: 1 / -1 }
+  .card b { font-size: 18px; padding-left: 4px } .card span { padding-right: 4px; font-size: 18px }
+  .price { font-size: 24px } .note { color: #6b5870 }
+  label { display: flex; flex-direction: column; gap: 5px; font-weight: 600 } label.row { flex-direction: row; align-items: center; gap: 10px; padding: 4px 0 } label.row input { width: 20px; height: 20px; margin: 0; accent-color: #6a2270 }
+  input:not([type=checkbox]) { font: inherit; font-weight: 400; padding: 11px 14px; border: 1.5px solid #b9a78f; border-radius: 12px; background: #fff; color: inherit } input:focus-visible { outline: 3px solid #c58ccb; outline-offset: 0; border-color: #6a2270 }
+  .main { font: inherit; font-weight: 700; padding: 14px; border: 0; border-radius: 14px; background: #6a2270; color: #fff; cursor: pointer } .main:disabled { background: #d8cdbd; color: #75685a; cursor: default }
+  .sum { display: flex; align-items: center; gap: 14px; padding: 10px; border-radius: 16px; background: #f8efdf; font-size: 18px; font-weight: 700 } .sum .art { width: 56px; height: 56px; border-radius: 12px } .sum .art svg { width: 46px; height: 46px }
+  .error { padding: 10px 14px; border-radius: 12px; background: #ffe3dc; color: #8c1d10 }
+  #veil { position: fixed; inset: 0; background: #2b1630a6; display: grid; place-items: center; color: #fff; font-size: 20px; font-weight: 700 }
+</style></head><body>
+<script>
+const q = new URLSearchParams(location.search);
+const delay = Number(q.get('delay') ?? 0), anim = Number(q.get('anim') ?? 0), bug = q.get('bug') ?? '';
+const change = new Set((q.get('change') ?? '').split(','));
+const ID = (id) => (change.has('ids') ? 'x_' + id : id);
+const TEXTS = { 'Log in': 'Sign in', 'Order': 'Order now', 'Pay': 'Pay now', 'Recipient': 'Recipient name', 'Address': 'Delivery address' };
+const T = (t) => (change.has('texts') ? TEXTS[t] ?? t : t);
+const products = [['apple', 'Apple', 3], ['banana', 'Banana', 4.5], ['grape', 'Grapes', 8]];
+const usd = (n) => '$' + n.toFixed(2);
+
+// The pictures are drawn here, so the shop needs no other files.
+const ART = {
+  apple: '<path d="M100 64C82 47 42 50 38 97c-3 42 27 78 48 78 8 0 9-4 14-4s6 4 14 4c21 0 51-36 48-78-4-47-44-50-62-33z" fill="#e5483a"/><path d="M131 53c13 7 23 21 25 44 3 42-27 78-48 78 34-22 46-78 23-122z" fill="#bf2f2c"/><path d="M57 83c4-9 11-14 19-15" fill="none" stroke="#ffb3a1" stroke-width="9" stroke-linecap="round"/><path d="M100 70c-2-17 2-30 11-40" fill="none" stroke="#6d4022" stroke-width="7" stroke-linecap="round"/><path d="M108 47c6-20 27-27 47-22-3 20-25 31-47 22z" fill="#5b9f4a"/>',
+  banana: '<path d="M80 40c22 34 58 60 98 62 8 1 10 9 3 14-42 26-98 2-117-62z" fill="#e0a015"/><path d="M58 46c-14 60 26 122 98 118 9-1 11-10 4-14-42-18-68-54-76-106z" fill="#f7bd24"/><path d="M58 46c-5 50 26 96 92 104l10 0c7 4 5 13-4 14C84 168 44 106 58 46z" fill="#e3a21a"/><path d="M53 27l19-6 14 24-29 7z" fill="#8a6a1c"/><path d="M150 151l11-1c6 5 4 13-5 14l-9 0z" fill="#6d4022"/><path d="M174 102l5 1c7 2 7 9 1 13l-5 2z" fill="#6d4022"/>',
+  grape: '<path d="M100 60c-2-14 1-26 9-36" fill="none" stroke="#6d4022" stroke-width="7" stroke-linecap="round"/><path d="M106 46c10-20 34-24 54-12-8 21-32 28-54 12z" fill="#5b9f4a"/>' + [[62, 74], [100, 70], [138, 74], [81, 100], [119, 100], [62, 78], [100, 128], [78, 130], [122, 130], [90, 156], [111, 157]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="21" fill="#7545b8"/><circle cx="${x + 2}" cy="${y + 3}" r="17" fill="#8d5ed0"/><circle cx="${x - 5}" cy="${y - 7}" r="4.5" fill="#d9c5f5"/>`).join(''),
+  basket: '<path d="M30 84h140l-14 82H44z" fill="none" stroke="currentColor" stroke-width="16" stroke-linejoin="round"/><path d="M64 84l24-50M136 84l-24-50" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round"/>',
+  bag: '<path d="M34 78h132l-8 112H42z" fill="#d79c5b"/><path d="M34 78h132l-1.5 20H35.5z" fill="#b97f42"/><path d="M118 98h46.5l-6.5 92h-32z" fill="#c78b4c"/>',
+};
+const svg = (...names) => { const t = document.createElement('template'); t.innerHTML = names.map((n) => `<svg viewBox="0 0 200 200" aria-hidden="true">${ART[n]}</svg>`).join(''); return [...t.content.children]; };
+const art = (id, size = '') => el('div', { className: `art ${id} ${size}` }, ...svg(id));
+const packed = (id) => { const [bag] = svg('bag'), [fruit] = svg(id); fruit.setAttribute('x', 38); fruit.setAttribute('y', -6); fruit.setAttribute('width', 124); fruit.setAttribute('height', 124); bag.prepend(fruit); return el('div', { className: `art ${id} big` }, bag); };
+const bar = () => el('header', {}, ...svg('banana'), 'Example Shop', ...svg('basket'));
+
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const field = (id, label, type = 'text') => el('label', {}, T(label), el('input', { id: ID(id), type }));
+const button = (id, text, onclick, extra = {}) => el('button', { id: ID(id), className: 'main', textContent: T(text), onclick, ...extra });
+const value = (id) => document.getElementById(ID(id)).value;
+const veil = () => el('div', { id: 'veil', textContent: 'Loading' });
+
+function show(name, build, { stuck = false } = {}) {
+  const main = el('main', { className: change.has('layout') ? 'flip' : '' });
+  document.body.replaceChildren(...(name === 'login' ? [] : [bar()]), main);
+  const fill = () => {
+    main.append(...build());
+    if (anim) main.animate([{ transform: 'translateX(100%)' }, { transform: 'none' }], { duration: anim, easing: 'ease-out' });
+  };
+  if (!delay || name === 'login') { fill(); if (stuck) document.body.append(veil()); return; }
+  // The frame shows right away and the content comes late. The loading cover stays for a moment after the content is there.
+  document.body.append(veil());
+  setTimeout(() => { fill(); if (!stuck) setTimeout(() => document.getElementById('veil')?.remove(), delay / 2); }, delay / 2);
+}
+
+function login() {
+  show('login', () => {
+    const error = el('p', { id: ID('login_error'), className: 'error', hidden: true, textContent: 'Wrong email or password' });
+    const submit = () => {
+      if (bug === 'login-noop') return;
+      if (bug !== 'login-reject' && value('email') === 'test@example.com' && value('password') === 'shop-pass-1') return list();
+      error.hidden = false;
+    };
+    return [el('div', { className: 'art front' }, ...svg('apple', 'banana', 'grape')), el('h1', { textContent: 'Example Shop' }), el('p', { className: 'note', textContent: 'Fresh fruit, brought to your home' }), field('email', 'Email', 'email'), field('password', 'Password', 'password'), button('login', 'Log in', submit), error];
+  });
+}
+function list() {
+  const items = bug === 'list-empty' ? [] : products.filter(([id]) => !(bug === 'list-missing' && id === 'banana'));
+  show('list', () => [el('h1', { textContent: 'Products' }), el('div', { className: 'shelf' }, ...items.map(([id, name, price]) => el('button', { id: ID('product_' + id), className: 'card', onclick: () => detail(id, name, price) }, art(id), el('b', { textContent: name }), el('span', { textContent: usd(price) }))))]);
+}
+function detail(id, name, price) {
+  show('detail', () => [art(id, 'big'), el('h1', { id: ID('product_name'), textContent: name }), el('p', { id: ID('price'), className: 'price', textContent: usd(bug === 'price-wrong' ? price * 10 : price) }),
+    button('order', 'Order', () => order(id, name, price), { disabled: bug === 'order-disabled' })]);
+}
+function order(id, name, price) {
+  const pay = () => {
+    if (bug === 'crash') { document.body.replaceChildren(); throw new Error('Payment module not found'); }
+    if (value('recipient') && value('address')) done(id, name);
+  };
+  const action = bug === 'pay-missing' ? button('cancel', 'Cancel', list) : bug === 'pay-later' ? el('button', { className: 'main', textContent: 'Pay later', onclick: list }) : button('pay', 'Pay', pay);
+  show('order', () => [el('h1', { textContent: 'Order form' }), field('recipient', 'Recipient'), field('address', 'Address'),
+    el('label', { className: 'row' }, el('input', { id: ID('leave_at_door'), type: 'checkbox' }), 'Leave at the door'), el('div', { className: 'sum' }, art(id), el('p', { id: ID('total'), textContent: 'Total ' + usd(price) })), action], { stuck: bug === 'veil-stuck' });
+}
+function done(id, name) { show('done', () => [packed(id), el('h1', { id: ID('done'), textContent: 'Your order is complete' }), el('p', { className: 'price', textContent: name })]); }
+login();
+</script></body></html>

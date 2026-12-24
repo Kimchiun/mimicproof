@@ -1,0 +1,5 @@
+name: Log in
+steps:
+  - type: { into: Email, text: test@example.com }
+  - type: { into: Password, env: SHOP_PASSWORD }
+  - tap: Log in

@@ -1,0 +1,9 @@
+name: Run it yourself leads to the steps
+app: homepage
+steps:
+  - open: { reset: true }
+  - tap: { id: nav-start }
+  - expect: { visible: "Install MimicProof in your project folder. In an empty folder, run npm init -y first." }
+  - expect: { visible: This is an early test version (alpha). Commands and test files may still change. }
+  - scrollTo: On the example shop
+  - expect: { visible: On the example shop }

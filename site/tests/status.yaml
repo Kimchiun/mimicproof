@@ -1,0 +1,10 @@
+name: The page says what works and what does not
+app: homepage
+steps:
+  - open: { reset: true }
+  - tap: { id: nav-status }
+  - expect: { visible: "Web tests in Chrome, written in YAML or TypeScript" }
+  - expect: { visible: "Written, but not tried on a device" }
+  - expect: { visible: "Android. The code is written and it builds, but it is not in the npm package yet" }
+  - expect: { visible: iPhone }
+  - expect: { visible: "MimicProof is an early test version, published to npm as mimicproof@alpha. This list says what has been tried and what has not." }
