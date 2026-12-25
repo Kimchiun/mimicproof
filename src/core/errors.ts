@@ -8,3 +8,5 @@ export class OpenFailure extends Error { override name = 'OpenFailure'; }
 export class ToolError extends Error { override name = 'ToolError'; }
 /** The test is written wrong. */
 export class UsageError extends NotTested { override name = 'UsageError'; }
+/** The app asks something in a window of the browser, and nothing on the page answers until that is done. The message says what to add to the test. */
+export class Asked extends UsageError {}

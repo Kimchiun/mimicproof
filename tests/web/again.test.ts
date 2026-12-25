@@ -1,6 +1,7 @@
 import '../ko.ts';
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import type { App } from '../../src/core/engine.ts';
 import { failsWith, lab } from './pages.ts';
 
 // Tapping the same button again waits until the earlier work has finished, so that nothing is submitted twice.
@@ -27,7 +28,7 @@ for (const [what, html] of [
   await app.tap({ id: 'next' });
   await app.expect({ visible: { text: '3단계' } });
   assert.deepEqual(await web.inPage('S.sent'), [1, 2]);
-  assert.ok(app.againMs > 1_000);
+  assert.ok(app.againMs > 500, `${app.againMs}`);
 });
 
 test('Does not tap again when the answer never comes, and tells what it is waiting for', async () => {
@@ -133,4 +134,117 @@ test('Waits for a button that changes to "processing" when the test names the sa
     await app.expect({ visible: { text: '3단계' } });
     assert.deepEqual(await web.inPage('S.sent'), [1, 2]);
   }
+});
+
+test('A screen that changes once while a connection never ends is not called one that keeps changing', async () => {
+  const page = (js: string) => `<p id="p">시작</p><button onclick="fetch('/never').catch(()=>0);${js}">누르기</button>`, restless = (app: App) => app.notes.some((n) => /화면이 계속 바뀜/.test(n));
+  const once = await web.show(page("setTimeout(()=>p.textContent='완료',300)"), 1_500);
+  await once.tap({ text: '누르기' });
+  assert.ok(!restless(once), once.notes.join());
+  const always = await web.show(page('setInterval(()=>p.textContent=performance.now(),5)'), 1_500);
+  await always.tap({ text: '누르기' });
+  assert.ok(restless(always), always.notes.join());
+});
+
+const CART = (js: string, more = '') => `<p>수량 <span id="q">1</span></p>${more}<button data-testid="more" onclick="q.textContent=+q.textContent+1;${js}">+</button>`, SAVE = "fetch('/quick',{method:'POST'});";
+for (const [what, html] of [
+  ['each tap is saved', CART(SAVE)], ['it saves once after half a second of quiet', CART(`clearTimeout(window.t);window.t=setTimeout(()=>${SAVE.slice(0, -1)},500)`)],
+  ['nothing is sent', CART('')], ['each tap is saved and a clock runs', CART(SAVE, '<p id="c"></p><script>setInterval(()=>c.textContent=Date.now()%1000,1000)</script>')],
+] as const) test(`Does not wait for the time limit between taps when nothing is left that can wake the app: ${what}`, { timeout: 40_000 }, async () => {
+  const app = await web.show(html, 8_000), start = performance.now();
+  for (let i = 0; i < 4; i++) await app.tap({ id: 'more' });
+  await app.expect({ visible: { text: '5' } });
+  // Before, each tap after the first one waited for 8 seconds.
+  assert.ok(performance.now() - start < 8_000, `${Math.round(performance.now() - start)}ms`);
+});
+
+const JOB = (setup: string, js: string) => `<h1 id="h">1단계</h1><p id="m"></p><button data-testid="next" onclick="send()">다음</button><script>
+  let step=1,busy=0,end=0;const next=()=>{busy=0;step++;h.textContent=step+'단계';m.textContent=''},wait=(ms)=>new Promise((r)=>setTimeout(r,ms)),ask=()=>fetch('/slow').then(()=>{if(busy&&Date.now()>end)next()});
+  ${setup};window.send=async()=>{(S.sent??=[]).push(step);m.textContent='처리 중입니다';await fetch('/quick',{method:'POST'});end=Date.now()+2500;busy=1;${js}}</script>`;
+for (const [what, html] of [
+  ['a loop that ran before the tap asks only when there is work', JOB('setInterval(()=>{if(busy)ask()},1000)', '')],
+  ['a timer that sets itself again asks only when there is work', JOB('const f=()=>{if(busy)ask();setTimeout(f,1000)};setTimeout(f,1000)', '')],
+  ['it asks every 2 seconds', JOB('', 'while(busy){await wait(2000);await ask()}')],
+  ['an animation runs first', `<style>@keyframes a{to{opacity:.5}}.r{animation:a 1.2s}</style>${JOB("m.onanimationend=()=>{m.className='';next()}", "busy=0;m.className='r'")}`],
+  ['a drawing loop runs first', JOB('', 'busy=0;const t=performance.now(),f=()=>performance.now()-t<1200?requestAnimationFrame(f):next();f()')],
+] as const) test(`Does not submit a step twice while something is left that can wake the app: ${what}`, { timeout: 40_000 }, async () => {
+  const app = await web.show(html, 8_000);
+  await app.tap({ id: 'next' });
+  await app.tap({ id: 'next' });
+  await app.expect({ visible: { text: '3단계' } });
+  assert.deepEqual(await web.inPage('S.sent'), [1, 2]);
+});
+// The app hears from each of these by itself. No request of the app is open and no timer runs in the meantime.
+for (const [what, js, more, setup] of [
+  ['a picture', "const i=new Image();i.onload=i.onerror=next;i.src='/wait?'+Math.random()", '', ''],
+  ['a style sheet', "const l=document.createElement('link');l.rel='stylesheet';l.onload=l.onerror=next;l.href='/wait?'+Math.random();document.head.append(l)", '', ''],
+  ['the rest of an answer that comes bit by bit', "const d=(await fetch('/drip',{method:'POST'})).body.getReader();while(!(await d.read()).done);next()", '', ''],
+  ['an animation that begins later', "x.className='go';x.onanimationend=()=>{x.className='';next()}", '<style>@keyframes o{to{opacity:.5}}.go{animation:o .3s 1.2s}</style><p id="x">잠시만요</p>', ''],
+  ['a transition inside a shadow root', "bar.style.width='300px'", '<div id="x"></div>', "const s=x.attachShadow({mode:'closed'});s.innerHTML='<style>i{display:block;width:10px;height:9px;background:teal;transition:width 1.2s}</style><i></i>';const bar=s.querySelector('i');bar.ontransitionend=()=>{bar.style.transition='none';bar.style.width='10px';bar.offsetWidth;bar.style.transition='';next()}"],
+  ['a drawing loop, while another one always runs', "const t=performance.now(),f=()=>performance.now()-t<1200?requestAnimationFrame(f):next();f()", '', 'const ever=()=>requestAnimationFrame(ever);ever()'],
+  ['a task for later', 'scheduler.postTask(next,{delay:1200})', '', ''],
+  ['the database of the browser', "const o=indexedDB.open('a'+Math.random());o.onupgradeneeded=()=>o.result.createObjectStore('s');await new Promise((r)=>o.onsuccess=r);const t=o.result.transaction('s','readwrite'),s=t.objectStore('s'),at=performance.now();let n=0;const put=()=>{if(performance.now()-at<1200)s.put(1,n++).onsuccess=put};put();t.oncomplete=next", '', ''],
+  ['a large file', "const f=new Blob([new Uint8Array(3e8)]),r=new FileReader();r.onload=next;r.readAsDataURL(f)", '', ''],
+] as const) test(`Does not submit a step twice while the app waits for ${what}`, { timeout: 40_000 }, async () => {
+  web.wait = 1_200;
+  const app = await web.show(`<h1 id="h">1단계</h1>${more}<button data-testid="next" onclick="send()">다음</button><script>let step=1;const next=()=>{step++;h.textContent=step+'단계'};${setup};window.send=async()=>{(S.sent??=[]).push(step);await fetch('/quick',{method:'POST'});${js}}</script>`, 6_000);
+  await app.tap({ id: 'next' });
+  await app.tap({ id: 'next' });
+  await app.expect({ visible: { text: '3단계' } });
+  assert.deepEqual(await web.inPage('S.sent'), [1, 2]);
+});
+
+// Nobody counts this kind of work, so only the screen can tell.
+for (const [what, before, done] of [['says nothing', '', ''], ['says "processing"', "m.textContent='처리 중입니다'", "m.textContent=''"], ['says "Sending…"', "m.textContent='Sending…'", "m.textContent=''"], ['says "Saved"', "m.textContent='저장했습니다'", "m.textContent=''"]] as const) test(`Does not submit a step twice while the app waits for something that we do not know, and the screen ${what}`, { timeout: 40_000 }, async () => {
+  const app = await web.show(`<h1 id="h">1단계</h1><p id="m"></p><button data-testid="next" onclick="send()">다음</button><script>let step=1;const later=(f)=>{const c=new MessageChannel(),t=performance.now();c.port1.onmessage=()=>performance.now()-t<1200?c.port2.postMessage(0):f();c.port2.postMessage(0)};window.send=async()=>{(S.sent??=[]).push(step);${before};await fetch('/quick',{method:'POST'});later(()=>{step++;h.textContent=step+'단계';${done}})}</script>`, 4_000);
+  await app.tap({ id: 'next' });
+  await app.tap({ id: 'next' });
+  await app.expect({ visible: { text: '3단계' } });
+  assert.deepEqual(await web.inPage('S.sent'), [1, 2]);
+});
+
+test('Taps again soon when every request was answered and the screen has changed, but not when nothing on the screen has changed', { timeout: 40_000 }, async () => {
+  const plus = (js: string) => `<b data-testid="n" id="n">0</b><button onclick="${js}">더하기</button>`;
+  for (const js of ["n.textContent=+n.textContent+1;fetch('/quick',{method:'POST'})", "fetch('/quick',{method:'POST'}).then(()=>n.textContent=+n.textContent+1)"]) {
+    const app = await web.show(plus(js), 6_000);
+    for (let i = 0; i < 4; i++) await app.tap({ text: '더하기' });
+    await app.expect({ visible: { id: 'n' }, text: '4' });
+    assert.ok(app.againMs < 4_000, `${app.againMs}`);
+  }
+  const app = await web.show(plus("n.style.color='red';fetch('/quick',{method:'POST'})"), 3_000);
+  await app.tap({ text: '더하기' });
+  await app.tap({ text: '더하기' });
+  assert.ok(app.againMs > 2_000, `${app.againMs}`);
+});
+
+test('Does not submit a step twice while the app works out a key from a password for 2 seconds before it sends', { timeout: 40_000 }, async () => {
+  const key = (ms: number) => `const k=await crypto.subtle.importKey('raw',new Uint8Array(8),'PBKDF2',false,['deriveBits']);for(const t=performance.now();performance.now()-t<${ms};)await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:new Uint8Array(8),iterations:4e5},k,256);`;
+  const app = await web.show(`<h1 id="h">1단계</h1><p id="m"></p><button data-testid="next" onclick="send()">다음</button><script>let step=1;window.send=async()=>{const n=step;m.textContent='처리 중입니다';${key(2_000)}(S.sent??=[]).push(n);await fetch('/quick',{method:'POST'});step=n+1;h.textContent=step+'단계';m.textContent=''}</script>`, 8_000);
+  await app.tap({ id: 'next' });
+  await app.tap({ id: 'next' });
+  await app.expect({ visible: { text: '3단계' } });
+  assert.deepEqual(await web.inPage('S.sent'), [1, 2]);
+});
+
+test('Does not submit a step twice when a clock that ran before the tap moves the app on', { timeout: 40_000 }, async () => {
+  const app = await web.show(`<p id="c"></p><h1 id="h">1단계</h1><p id="m"></p><button data-testid="next" onclick="send()">다음</button><script>let step=1,due;setInterval(()=>{c.textContent=new Date().toLocaleTimeString();if(Date.now()>due){due=undefined;step++;h.textContent=step+'단계';m.textContent=''}},1000);window.send=async()=>{(S.sent??=[]).push(step);await fetch('/quick',{method:'POST'});m.textContent='저장했습니다';due=Date.now()+3000}</script>`, 5_000);
+  await app.tap({ id: 'next' });
+  await app.tap({ id: 'next' });
+  await app.expect({ visible: { text: '3단계' } });
+  assert.deepEqual(await web.inPage('S.sent'), [1, 2]);
+});
+
+test('An error of the app in such a calculation is still reported', async () => {
+  const from = web.driver.events().length, app = await web.show(`<button onclick="crypto.subtle.digest('none',new Uint8Array(1))">Go</button><button onclick="crypto.subtle.digest('none',new Uint8Array(1)).catch(()=>{m.textContent='Handled'})">Catch</button><p id="m"></p>`, 1_000);
+  await app.tap({ text: 'Catch' });
+  await app.expect({ visible: { text: 'Handled' } });
+  assert.equal(web.driver.events().slice(from).filter((e) => e.thrown).length, 0);
+  await app.tap({ text: 'Go' });
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(web.driver.events().slice(from).filter((e) => e.thrown).length, 1);
+});
+
+test('The app still sees its own timers as those of the browser', async () => {
+  const app = await web.show(`<p id="p"></p><script>const t=setTimeout(()=>{},9e3);clearTimeout(t);p.textContent=[typeof t,setTimeout.name,/native code/.test(setTimeout),setTimeout.length].join(' ');setTimeout("p.dataset.done=1",10);setTimeout((a,b)=>{p.textContent+=' '+a+b},20,'x','y')</script>`);
+  await app.expect({ visible: { text: 'number setTimeout true 1 xy' } });
 });

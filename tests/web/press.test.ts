@@ -127,7 +127,8 @@ test('A field that the app takes and empties right after typing does not count a
   await app.type({ id: 'code' }, '1234');
   await app.type({ id: 'tag' }, '사과,');
   assert.deepEqual(await web.inPage('[S.code,S.tag]'), ['1234', '사과']);
-  assert.equal(app.notes.length, 2);
+  // The tag shows up on the screen, but nothing tells what became of the code.
+  assert.equal(app.notes.length, 1, app.notes.join());
   await short(app, 'num', 'abc');
   await short(app, 'num', 'a');
 });

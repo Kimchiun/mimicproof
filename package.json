@@ -1,12 +1,12 @@
 {
   "name": "mimicproof",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Kimchiun/mimicproof.git"
   },
-  "homepage": "https://mimicproof.vercel.app",
+  "homepage": "https://mimicproof.js.org",
   "description": "UI tests for web apps, written in YAML or TypeScript. It waits on its own, checks what people can actually see, and says why a test failed.",
   "type": "module",
   "engines": {
@@ -28,15 +28,20 @@
     "prepack": "npm run build",
     "test": "node --test \"tests/unit/*.test.ts\"",
     "test:web": "node --test \"tests/web/*.test.ts\"",
+    "test:report": "node --test \"tests/report/*.test.ts\"",
+    "test:look": "node --test \"tests/look/*.test.ts\"",
+    "test:mcp": "node --test \"tests/mcp/*.test.ts\"",
     "test:package": "node --test \"tests/package/*.test.ts\"",
     "mimicproof": "node src/cli.ts",
     "shop:web": "node examples/shop-web/server.ts"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
     "playwright": "1.66.1",
     "yaml": "2.9.1"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
     "@types/node": "24.19.5",
     "typescript": "7.1.2"
   }

@@ -12,12 +12,12 @@ after(() => web.close());
 
 const LIMIT = 400;
 const page = (s: string[]) => `<h1>연습</h1><button id="go" style="position:relative;z-index:99">누르기</button><p id="k" style="position:relative;z-index:99"></p><div id="z">${s[0]}</div>${s.slice(1).map((h, i) => `<template id="n${i + 1}">${h}</template>`).join('')}
-  <script>let i=0;go.onclick=()=>setTimeout(()=>{i++;z.innerHTML=document.getElementById('n'+i).innerHTML;k.textContent='끝 '+i},30)</script>`;
+  <script>let i=0;go.onclick=()=>setTimeout(()=>{i++;z.innerHTML=document.getElementById('n'+i).innerHTML;k.textContent='끝 '+'가나다라마'[i-1]},30)</script>`;
 
 // Reporting text that appeared and went away again is not built yet.
 for (const m of SCREENS.filter((m) => m.flash === undefined)) test(`${m.want}: ${m.n}`, async () => {
   const app = await web.show(page(m.s), LIMIT);
-  for (let i = 1; i < m.s.length; i++) { await app.tap({ id: 'go' }); await app.expect({ visible: { id: 'k' }, text: `끝 ${i}` }); }
+  for (let i = 1; i < m.s.length; i++) { await app.tap({ id: 'go' }); await app.expect({ visible: { id: 'k' }, text: `끝 ${'가나다라마'[i - 1]}` }); }
   let got = 'pass';
   const before = app.notes.length;
   try {

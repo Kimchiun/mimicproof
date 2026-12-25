@@ -9,9 +9,9 @@ Log in with `test@example.com` / `shop-pass-1`. These values only exist inside t
 | Screen | Element IDs |
 |---|---|
 | Log in | `email`, `password`, `login`, `login_error` |
-| Products | `product_apple`, `product_banana`, `product_grape` |
+| Products | `product_apple`, `product_banana`, `product_grape`. On the web also `product_orange`, `product_lemon`, `product_avocado` |
 | Product details | `product_name`, `price`, `order` |
-| Order form | `recipient`, `address`, `leave_at_door`, `total`, `pay` |
+| Order form, on the web "Checkout" | `recipient`, `address`, `leave_at_door`, `total`, `pay` |
 | Complete | `done` |
 
 ## Switches

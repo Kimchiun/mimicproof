@@ -39,10 +39,10 @@ test('When a field is not found, names the fields on the screen', async () => {
   await failsWith(label.type({ text: '받는 사람' }, '김'), 'editable', /into: 받는 사람/);
 });
 
-test('When there is no button to tap, names the buttons on the screen', async () => {
+test('When there is nothing to tap or to check, names the buttons on the screen', async () => {
   const app = await web.show('<button>취소</button><a href="#">홈으로</a><button style="opacity:0">숨은 버튼</button><p>안내</p>', 300);
   await failsWith(app.tap({ id: 'pay' }), 'exists', /화면에 있는 버튼과 링크: "취소", "홈으로"$|화면에 있는 버튼과 링크: "취소", "홈으로"\n/m);
-  await failsWith(app.expect({ visible: { id: 'pay' } }), 'exists', /^((?!화면에 있는 버튼)[\s\S])*$/);
+  await failsWith(app.expect({ visible: { id: 'pay' } }), 'exists', /화면에 있는 버튼과 링크: "취소", "홈으로"\n/);
 });
 
 test('When the screen did not change, says what was tapped, and says nothing for actions that do not change text', async () => {

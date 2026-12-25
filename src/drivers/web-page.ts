@@ -1,27 +1,36 @@
-import type { Inspection, Outcome, Point, Rect, Reception, Role, Roll, Told, UiNode } from '../core/types.ts';
+import type { Drawn, Hearing, Inspection, Option, Outcome, Point, Rect, Reception, Role, Roll, Told, UiNode } from '../core/types.ts';
 
 /** A UiNode made smaller for sending. Common values are left out. */
 export interface PackedNode {
-  id: string; up?: string; role: Role; testId?: string; text?: string; own?: string; aside?: string; silent?: 1; float?: UiNode['float']; covers?: string[]; /** 1 means the same as text. */ line?: 1 | string; prose?: 1; drawn?: string; hint?: 1; /** 1 means the same as text. */ name?: string | 1; value?: string;
-  at: [number, number, number, number]; /** A word tells why it is not visible. */ hidden?: 1 | 'cut' | 'faint' | 'empty'; faint?: 1; off?: 1; editable?: 1; unsupported?: 'choose' | 'upload'; secure?: 1; checked?: boolean; focused?: 1; moving?: 1; anchor?: 1;
+  id: string; up?: string; role: Role; testId?: string; text?: string; own?: string; written?: UiNode['written']; aside?: string; silent?: 1; float?: UiNode['float']; covers?: string[]; live?: 1; /** 1 means the same as text. */ line?: 1 | string; spot?: number; prose?: 1; rich?: 1; called?: 1; drawn?: string; hint?: 1; /** 1 means the same as text. */ name?: string | 1; value?: string;
+  at: [number, number, number, number]; /** A word tells why it is not visible. */ hidden?: 1 | 'cut' | 'faint' | 'empty'; faint?: 1; dim?: number; off?: 1; editable?: 1; unsupported?: 'choose' | 'upload'; secure?: 1; checked?: boolean; focused?: 1; moving?: 1; row?: 1; cell?: number; /** The place in Page.kinds. */ kind: number; anchor?: 1;
 }
+/** Where the browser has drawn the text of a ::before or ::after. lines: from and to are places in the text. host is where the element it belongs to was at that time. */
+export interface TextPlace { text: string; lines: { from: number; to: number; at: Rect }[]; box?: Rect; host?: Rect }
 /** slots: how many slots can be seen from inside the page. */
-export interface Page { nodes: PackedNode[]; unseen: { id: string; what: string }[]; slots: number; revision: number; settled: boolean; width: number; height: number }
+export interface Page { nodes: PackedNode[]; kinds: string[]; unseen: { id: string; what: string }[]; slots: number; revision: number; settled: boolean; calm?: boolean; blank?: boolean; width: number; height: number }
 
-export const unpack = (n: PackedNode): UiNode => ({
-  id: n.id, parent: n.up, role: n.role, testId: n.testId, name: n.name === 1 ? n.text : n.name, text: n.text, own: n.own, aside: n.aside, silent: n.silent && true, float: n.float, covers: n.covers, line: n.line === 1 ? n.text : n.line, prose: n.prose && true, drawn: n.drawn, hint: n.hint && true, value: n.value,
+export const unpack = (n: PackedNode, kinds: string[]): UiNode => ({
+  id: n.id, parent: n.up, role: n.role, testId: n.testId, name: n.name === 1 ? n.text : n.name, text: n.text, own: n.own, written: n.written, aside: n.aside, silent: n.silent && true, float: n.float, covers: n.covers, live: n.live && true, rich: n.rich && true, called: n.called && true, line: n.line === 1 ? n.text : n.line, spot: n.spot, prose: n.prose && true, drawn: n.drawn, hint: n.hint && true, value: n.value,
   bounds: { x: n.at[0], y: n.at[1], width: n.at[2], height: n.at[3] },
-  visible: !n.hidden, hiddenBy: n.hidden === 1 ? undefined : n.hidden, faint: n.faint && true, enabled: !n.off, editable: !!n.editable, unsupported: n.unsupported, secure: !!n.secure, checked: n.checked, focused: n.focused && true, moving: n.moving && true, anchor: n.anchor && true,
+  visible: !n.hidden, hiddenBy: n.hidden === 1 ? undefined : n.hidden, faint: n.faint && true, dim: n.dim, enabled: !n.off, editable: !!n.editable, unsupported: n.unsupported, secure: !!n.secure, checked: n.checked, focused: n.focused && true, moving: n.moving && true, row: n.row && true, cell: n.cell, kind: kinds[n.kind], anchor: n.anchor && true,
 });
 
 export interface PageAgent {
   /** Returns the Page as JSON text. Returning an object would take ten times as long to transfer as to read on screens with many elements. */
-  read(settleMs: number): Promise<string>;
+  /** spare: see Driver.snapshot. */
+  read(settleMs: number, spare: number): Promise<string>;
   waitForChange(since: number, timeoutMs: number): Promise<boolean>;
   /** Picks the point to tap and watches whether clicks from now on land on this element. */
-  aim(id: string, at: Point): (Reception | Told) & { at?: Point; faint?: boolean };
+  aim(id: string, at: Point, exact: boolean): (Reception | Told) & { at?: Point; faint?: boolean };
+  /** Where that line of its text is drawn. */
+  lineAt(id: string, line: string): Point | undefined;
+  offers(id: string, open: boolean): Option[] | undefined;
+  choose(id: string, at: Point, index: number, words: string): Reception | Told;
   /** Waits for a transparent element to appear. */
   appears(id: string, timeoutMs: number): Promise<boolean>;
+  /** Whether anything answers a tap there. listenersOf comes from the browser's developer tools. */
+  hears(listenersOf: (n: EventTarget) => Record<string, { listener: unknown }[]>, id: string, at: Point): Hearing;
   /** Where the watched click landed. */
   verdict(): Promise<Reception | Told>;
   release(): void;
@@ -47,9 +56,19 @@ export interface PageAgent {
   /** If something found in the document was inside a closed shadow root, makes its inside visible to us. Returns true if a new one was learned. */
   unseal(found: Node[]): boolean;
   /** Changes the color and background of text for a moment, or hides elements for a moment. The app's own elements and attributes are not touched. */
-  tint(ids: string[], part: 'text' | 'any'): Promise<boolean>;
+  tint(ids: string[], part: 'text' | 'any' | '::before' | '::after'): Promise<boolean>;
   untint(): void;
   rolls(): Roll[];
+  /** Collects the elements whose ::before or ::after may have those words, and returns how many there are. */
+  written(words: string): number;
+  /** The elements that written has collected. */
+  writers(): Element[];
+  /** The ones among them that people can see or scroll to. places: where the ::before and the ::after of each are. Returns null if the screen has moved since then, unless it is the last try. */
+  drawn(words: string, places: (TextPlace | null)[], last: boolean): Drawn[] | null;
+  /** The part of such a text that is on the screen now and not cut off, as a place in the page. */
+  onScreen(text: Drawn): Rect | null;
+  /** What is on top at the center of that place, if it is something other than the element or what it is in. */
+  above(host: string, at: Rect): string | null;
   swallowed(): string | undefined;
   reveal(id: string): void;
   cover(ids: string[]): boolean;
@@ -64,6 +83,8 @@ export interface PageAgent {
 export function installPageAgent(key: string, compareTyped: (typed: string, got: string) => 'same' | 'changed' | 'lost'): void {
   const w = window as unknown as Record<string, unknown>;
   if (w[key]) return;
+  // The app may have wrapped these, and our own timers are not the app's.
+  const { setTimeout, clearTimeout, requestAnimationFrame } = { setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window), requestAnimationFrame: window.requestAnimationFrame.bind(window) };
   const epoch = Math.random().toString(36).slice(2, 8);
   const ids = new WeakMap<Element, string>();
   const byId = new Map<string, WeakRef<Element>>();
@@ -71,6 +92,19 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
   // Each document starts counting from a different number. If all of them started at 1, a document that the app reopened by itself could happen to have the same number as the one before, and we would keep waiting without noticing.
   let count = 0, revision = Math.floor(Math.random() * 2 ** 31) * 2 ** 20;
   let wake: (() => void)[] = [];
+  /** Counts only the changes that say something, not those of a trinket. It is kept only while waiting for the screen to settle. */
+  let loud = 0, settling = false;
+  /** Something thin without words, such as the bar that shows how long a message stays. It changes on every frame, and nobody waits for it. */
+  const trinket = (n: EventTarget | null | undefined): boolean => {
+    const e = n instanceof Element ? n : undefined, real = 'input,select,textarea,button,a,img,picture,video,iframe,canvas,[contenteditable]';
+    if (!e?.isConnected || e.shadowRoot || e === document.body || e === document.documentElement || /\S/.test(e.textContent ?? '') || e.matches(real) || e.querySelector(real)) return false;
+    const r = e.getBoundingClientRect(); return Math.min(r.width, r.height) <= 64;
+  };
+  const LOOKS = /^(style|aria-value\w+|data-value|width|height|x|y|d|transform|stroke-dash\w+)$/;
+  /** Some bars also say how far they are, as in aria-label="55%". */
+  const looks = (m: MutationRecord) => m.type === 'attributes' && (LOOKS.test(m.attributeName!) || (m.attributeName === 'aria-label' && (m.target as Element).hasAttribute('aria-valuenow')));
+  const noticed = (all: MutationRecord[]) => { if (settling && (all.length > 50 || all.some((m) => !looks(m) || !trinket(m.target)))) loud++; bump(); };
+  const felt = (ev: Event) => { if (!/^(transition|animation)end$/.test(ev.type) || !trinket(ev.target)) loud++; bump(); };
   const bump = () => { revision++; const w = wake; wake = []; for (const f of w) f(); };
 
   // When we scroll for a moment to see whether something is covered and then scroll back, the app is not told. This has to be registered before any code of the app.
@@ -109,11 +143,11 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
     if (watched.has(root)) return;
     watched.add(root);
     if (root instanceof ShadowRoot) { hush(root); shades.push(new WeakRef(root)); }
-    new MutationObserver(bump).observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
-    for (const t of ['input', 'change', 'focusin', 'focusout', 'scroll', 'transitionend', 'animationend', 'load']) root.addEventListener(t, bump, { capture: true, passive: true });
+    new MutationObserver(noticed).observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
+    for (const t of ['input', 'change', 'focusin', 'focusout', 'scroll', 'transitionend', 'animationend', 'load']) root.addEventListener(t, felt, { capture: true, passive: true });
   };
   watch(document);
-  window.addEventListener('resize', bump);
+  window.addEventListener('resize', felt);
 
   const idOf = (e: Element) => {
     let id = ids.get(e);
@@ -123,30 +157,53 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
   const squash = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
   const children = (e: Element) => (e.shadowRoot ? [...e.shadowRoot.children] : e instanceof HTMLSlotElement && e.assignedElements().length ? e.assignedElements() : [...e.children]);
 
+  /** The element that names a whole SVG picture. Titles of the shapes inside are only tooltips. */
+  const titled = (e: Element | null) => (e instanceof SVGSVGElement && !e.ownerSVGElement ? [...e.children].find((c) => c.tagName === 'title' && squash(c.textContent)) : undefined);
   const roleOf = (e: Element, words: boolean): Role => {
     const given = e.getAttribute('role');
-    const known: Record<string, Role> = { button: 'button', link: 'link', textbox: 'textbox', searchbox: 'textbox', checkbox: 'checkbox', radio: 'radio', switch: 'switch', combobox: 'combobox', tab: 'tab', heading: 'heading', img: 'image', list: 'list', listitem: 'listitem' };
+    const known: Record<string, Role> = { button: 'button', link: 'link', textbox: 'textbox', searchbox: 'textbox', checkbox: 'checkbox', radio: 'radio', switch: 'switch', combobox: 'combobox', tab: 'tab', menuitem: 'menuitem', menuitemcheckbox: 'menuitem', menuitemradio: 'menuitem', option: 'option', heading: 'heading', img: 'image', list: 'list', listitem: 'listitem' };
     if (given && known[given]) return known[given];
     if (e instanceof HTMLInputElement) return e.type === 'checkbox' ? 'checkbox' : e.type === 'radio' ? 'radio' : ['button', 'submit', 'reset', 'image'].includes(e.type) ? 'button' : 'textbox';
     if (e instanceof HTMLAnchorElement) return e.href ? 'link' : 'other';
     const tags: Record<string, Role> = { BUTTON: 'button', TEXTAREA: 'textbox', SELECT: 'combobox', H1: 'heading', H2: 'heading', H3: 'heading', H4: 'heading', H5: 'heading', H6: 'heading', IMG: 'image', UL: 'list', OL: 'list', LI: 'listitem' };
     if (tags[e.tagName]) return tags[e.tagName]!;
-    return words ? 'text' : 'other';
+    return words ? 'text' : titled(e) ? 'image' : 'other';
+  };
+  /** The words of a label. Often the field is inside its label, and an error that is not shown yet is too. */
+  const spoken = (n: Node, all: boolean): string => n.nodeType === 3 ? (n as Text).data
+    : !(n instanceof Element) || n.matches('select, textarea, script, style, template') || !(all || n.checkVisibility({ visibilityProperty: true })) ? '' : [...n.childNodes].map((c) => spoken(c, all)).join('');
+  /** How much to send of what comes after a cut. */
+  let spare = 0;
+  /** Only the tool knows the secrets, so the page cannot tell whether it cuts through one. It marks the cut and sends some more. The tool hides the secrets first, and drops the rest then. */
+  const cutAt = (s: string, most: number, end: string): string => {
+    if (s.length <= most) return s;
+    const [head, rest] = [s.slice(0, most), s.slice(most, most + spare)].map((t) => t.replace(/[\uFDD4\uFDD5]/g, ' '));
+    return `${head}${rest && `\uFDD4${rest}\uFDD5`}${end}`;
   };
   const nameOf = (e: Element, role: Role, content: string): string => {
     const by = e.getAttribute('aria-labelledby');
     if (by) { const root = e.getRootNode() as Document | ShadowRoot; const t = squash(by.split(/\s+/).map((i) => root.getElementById(i)?.textContent ?? '').join(' ')); if (t) return t; }
     const own = squash(e.getAttribute('aria-label')); if (own) return own;
-    const labels = (e as HTMLInputElement).labels; if (labels?.length) { const t = squash([...labels].map((l) => l.textContent).join(' ')); if (t) return t; }
+    const labels = (e as HTMLInputElement).labels; if (labels?.length) { const t = squash([...labels].map((l) => spoken(l, !l.checkVisibility({ visibilityProperty: true }))).join(' ')); if (t) return t; }
     if (e instanceof HTMLImageElement) return squash(e.alt);
+    const title = titled(e); if (title) return squash(title.textContent);
     if (e instanceof HTMLInputElement) { if (role === 'button') return squash(e.value); }
-    else if (content && ['button', 'link', 'heading', 'tab', 'listitem', 'text', 'checkbox', 'radio', 'switch'].includes(role)) return content.length > 300 ? `${content.slice(0, 300)}…` : content;
+    else if (content && ['button', 'link', 'heading', 'tab', 'menuitem', 'option', 'listitem', 'text', 'checkbox', 'radio', 'switch'].includes(role)) return cutAt(content, 300, '…');
     return squash(e.getAttribute('placeholder')) || squash(e.getAttribute('title'));
   };
   const round = (v: number) => Math.round(v * 100) / 100;
   const deepFocus = () => { let f = document.activeElement; while (f?.shadowRoot?.activeElement) f = f.shadowRoot.activeElement; return f; };
+  const EDITABLE = '[contenteditable]', penned = (e: Element) => (e as HTMLElement).isContentEditable === true, pennedIn = (e: Element) => penned(e) || [...e.querySelectorAll(EDITABLE)].some(penned);
+  /** What it shows, without what people write in it. A field has no text here either. */
+  const ownWords = (e: Element): string => {
+    if (penned(e)) return '';
+    if (!pennedIn(e)) return (e as HTMLElement).innerText;
+    const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), found: string[] = [];
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) { const by = n.parentElement!; if (!penned(by) && !by.matches('script, style, template') && by.checkVisibility({ visibilityProperty: true })) found.push((n as Text).data); }
+    return found.join(' ');
+  };
   const label = (e: Element) => {
-    const words = squash((e as HTMLElement).innerText).slice(0, 40);
+    const words = cutAt(squash(ownWords(e)), 40, '');
     return `${words && `"${words}" `}<${e.tagName.toLowerCase()}${e.id ? ` id="${e.id}"` : ''}${e.classList[0] ? ` class="${e.classList[0]}"` : ''}>`;
   };
 
@@ -154,9 +211,11 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
   interface Outer {
     id?: string; hidden: boolean; off: boolean; label: boolean; moving: boolean;
     /** The opacities of all outer elements multiplied together. */ alpha: number;
+    /** People write in here. A part that cannot be changed, such as the name of a person in a comment, was put there by them, too. */ rich: boolean;
     /** The range where things inside can be seen, including what scrolling can reach. */ reach: Box;
     /** What the clip-path of outer elements leaves. Unlike overflow, it also cuts floating elements. */ kept?: Box;
     /** How far things were pushed by rendering a skipped group. Taken back when reporting the current position. */ dx: number; dy: number;
+    /** The place in the page as a number (UiNode.spot), and how many children of each kind have come so far. */ spot: number; kids: Map<string, number>;
     style?: CSSStyleDeclaration; up?: Outer;
   }
   interface Box { l: number; t: number; r: number; b: number }
@@ -171,6 +230,19 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
     if (to <= from) return [0, 0];
     const [first, last] = all();
     return [from - (box[0] - first), to + (last - box[1])];
+  };
+  /** Whether hardly any of it is in the range that can be seen. */
+  const missed = (r: DOMRect, reach: Box, kept?: Box): boolean => { const seen = kept ? meet(reach, kept) : reach; return Math.min(r.right, seen.r) - Math.max(r.left, seen.l) < Math.min(3, r.width - 0.5) || Math.min(r.bottom, seen.b) - Math.max(r.top, seen.t) < Math.min(3, r.height - 0.5); };
+  /** The range where things inside an element can be seen if it clips or scrolls them, including what scrolling can reach. undefined if it does neither. */
+  const clipOf = (e: Element, s: CSSStyleDeclaration, r: DOMRect, reach: Box, source: Element): Box | undefined => {
+    // A box with paint containment clips what is outside even without overflow.
+    const confined = s.contentVisibility === 'auto' || /paint|content|strict/.test(s.contain), how = (o: string) => (confined && o === 'visible' ? 'clip' : o);
+    if (!((confined || s.overflowX !== 'visible' || s.overflowY !== 'visible') && e !== source && !(e instanceof SVGElement && e.parentElement instanceof SVGElement) && !/^(inline|contents|table-(row|header|footer|column).*)$/.test(s.display))) return undefined;
+    const b = boxOf(r), side = s.overflowX !== s.overflowY && facing(e).side, [across, down] = side ? [s.overflowY, s.overflowX] : [s.overflowX, s.overflowY];
+    let whole: Box | undefined;
+    const all = () => (whole ??= contentOf(e, b, s));
+    const [l, right] = span(how(across), [reach.l, reach.r], [b.l, b.r], () => [all().l, all().r]), [t, bottom] = span(how(down), [reach.t, reach.b], [b.t, b.b], () => [all().t, all().b]);
+    return { l, t, r: right, b: bottom };
   };
   /** Whether it decides the position of floating elements (absolute, fixed) inside it. transform and contain have no effect on inline boxes. */
   const holds = (s: CSSStyleDeclaration, fixed: boolean) => s.display !== 'contents' && ((!fixed && s.position !== 'static') || s.filter !== 'none' || s.backdropFilter !== 'none' || s.contentVisibility === 'auto' || (s.display !== 'inline'
@@ -303,8 +375,12 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
   };
   /** The element whose scroll settings apply to the whole window. If html has none, those of body are used. If it has some, body is an ordinary box that scrolls its own content. */
   const portOf = (): Element => (/visible/.test(getComputedStyle(document.documentElement).overflow) && document.body ? document.body : document.documentElement);
-  const NOTHING = { seen: '', said: '', told: '', raw: '', ink: false }, NO_BOX = new DOMRect(), ICONS = new Set<Role>(['button', 'link', 'tab', 'heading']);
-  const DIALOG = 'dialog,[role=dialog],[role=alertdialog],[aria-modal=true]';
+  const NOTHING = { seen: '', said: '', told: '', raw: '', ink: false }, NO_BOX = new DOMRect(), ICONS = new Set<Role>(['button', 'link', 'tab', 'menuitem', 'option', 'heading']);
+  /** What an element shows, joined in order. */
+  interface Texts { /** The text people can see. */ seen: string; /** Also has text hidden to give a name. */ said: string; /** What a screen reader reads. */ told: string; /** The text with boundaries. */ raw: string }
+  /** The text in the letters that people see. */
+  const cased = (how: string, t: string): string => (how === 'uppercase' ? t.toUpperCase() : how === 'lowercase' ? t.toLowerCase() : how === 'capitalize' ? t.replace(/(?<![\p{L}\p{N}'\u2019])\p{L}/gu, (c) => c.toUpperCase()) : t);
+  const DIALOG = 'dialog,[role=dialog],[role=alertdialog],[aria-modal=true]', LIVE = '[role=alert],[role=status],output,[aria-live=polite],[aria-live=assertive]';
   type Lined = { place: number; e: Element; r: DOMRect }; type Layer = { place: number; end: number; r: DOMRect; z: number; e: Element; /** Missing if it stays in place and only its order is set. It was not raised to cover the text below. */ kind: UiNode['float'] };
   /** Records which lines are covered by windows, menus and messages with text in them (UiNode.covers). If those lines are still there after it closes, only the window went away. */
   const overlaps = (nodes: PackedNode[], lined: Lined[], layers: Layer[]): void => {
@@ -390,6 +466,8 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
   const readThrough = (source: Element, places?: Map<Element, DOMRect>) => {
     let stopped = false;
     turns = new Map();
+    /** Many elements have the same classes, so each combination is sent once. */
+    const kinds = new Map<string, number>(), kindOf = (tag: string, e: Element) => { const kind = `${tag} ${e.getAttribute('class') ?? ''}`.trim(), known = kinds.get(kind) ?? kinds.size; kinds.set(kind, known); return known; };
     const nodes: PackedNode[] = [], unseen: Page['unseen'] = [], focus = deepFocus(), lined: Lined[] = [], layers: Layer[] = [];
     const endless = new Set(document.getAnimations().filter((a) => a.playState === 'running' && forever(a)).map((a) => (a.effect as KeyframeEffect | null)?.target));
     const page = pageBox(source), view: Box = { l: 0, t: 0, r: innerWidth, b: innerHeight };
@@ -405,25 +483,15 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
       }
       const opacity = s.opacity;
       if (opacity !== '1') alpha *= parseFloat(opacity);
-      // A box with paint containment clips what is outside even without overflow.
-      const confined = s.contentVisibility === 'auto' || /paint|content|strict/.test(s.contain), how = (o: string) => (confined && o === 'visible' ? 'clip' : o), scale = () => ((e as HTMLElement).offsetWidth ? r.width / (e as HTMLElement).offsetWidth : 1);
-      const clips = (confined || s.overflowX !== 'visible' || s.overflowY !== 'visible') && e !== source && !(e instanceof SVGElement && e.parentElement instanceof SVGElement) && !/^(inline|contents|table-(row|header|footer|column).*)$/.test(s.display);
+      const scale = () => ((e as HTMLElement).offsetWidth ? r.width / (e as HTMLElement).offsetWidth : 1), clip = clipOf(e, s, r, reach, source);
       if (s.clipPath !== 'none' && s.display !== 'contents') { const own = trimmed(s, r, scale()); left = own && left ? meet(own, left) : own ?? left; }
-      const erases = erased(s, r, lifted) || (clips && (r.width <= 1 || r.height <= 1)), cut = erases || (r.width > 0 && r.height > 0 && (missed(r, reach, left) || (s.display === 'inline' && !inside(r, reach, left) && [...e.getClientRects()].every((line) => missed(line, reach, left)))));
+      const erases = erased(s, r, lifted) || (clip !== undefined && (r.width <= 1 || r.height <= 1)), cut = erases || (r.width > 0 && r.height > 0 && (missed(r, reach, left) || (s.display === 'inline' && !inside(r, reach, left) && [...e.getClientRects()].every((line) => missed(line, reach, left)))));
       // Even if a box is out of view, the elements inside may be visible if it does not clip, as with product rows that scroll sideways.
       if (erases) reach = { l: 0, t: 0, r: 0, b: 0 };
-      else if (clips) {
-        const b = boxOf(r), side = s.overflowX !== s.overflowY && facing(e).side, [across, down] = side ? [s.overflowY, s.overflowX] : [s.overflowX, s.overflowY];
-        let whole: Box | undefined;
-        const all = () => (whole ??= contentOf(e, b, s));
-        const [l, right] = span(how(across), [reach.l, reach.r], [b.l, b.r], () => [all().l, all().r]), [t, bottom] = span(how(down), [reach.t, reach.b], [b.t, b.b], () => [all().t, all().b]);
-        reach = { l, t, r: right, b: bottom };
-      }
+      else if (clip) reach = clip;
       return { reach, alpha, cut, kept: left };
     };
     const inside = (r: DOMRect, reach: Box, kept?: Box): boolean => { const seen = kept ? meet(reach, kept) : reach; return r.left >= seen.l && r.top >= seen.t && r.right <= seen.r && r.bottom <= seen.b; };
-    /** Whether hardly any of it is in the range that can be seen. */
-    const missed = (r: DOMRect, reach: Box, kept?: Box): boolean => { const seen = kept ? meet(reach, kept) : reach; return Math.min(r.right, seen.r) - Math.max(r.left, seen.l) < Math.min(3, r.width - 0.5) || Math.min(r.bottom, seen.b) - Math.max(r.top, seen.t) < Math.min(3, r.height - 0.5); };
     /** Walks through the boxes of a closed shadow root and works out what each piece of slotted text and each slotted element takes over. What is missing here is not drawn. The elements of the shadow root itself are not read. */
     const threaded = (root: ShadowRoot, outer: Outer): Map<Node, Outer> => {
       const into = new Map<Node, Outer>(), walk = (e: Element, outer: Outer) => {
@@ -439,11 +507,16 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
     /**
      * Reads an element and everything inside it, and returns the text joined in order. seen is the text people can see, said also has text hidden to give a name, and ink tells whether anything is drawn at all.
      * told is what a screen reader reads: with the alt of pictures and without aria-hidden. raw is the text with boundaries, to be added to the line around it (UiNode.line).
+     * written has the same texts as the app has written them, if CSS shows some of it in other letters.
      */
-    const visit = (e: Element, outer: Outer): { seen: string; said: string; told: string; raw: string; ink: boolean } => {
+    const visit = (e: Element, outer: Outer): Texts & { ink: boolean; written?: Texts } => {
       const tag = e.tagName;
       if (stopped || tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE') return NOTHING;
+      // The title of an SVG picture is its name, like the alt of an image. People only see it in a tooltip.
+      if (e instanceof SVGElement && /^(title|desc|metadata)$/.test(tag)) return tag === 'title' && titled(e.parentElement) === e ? { ...NOTHING, told: ` ${e.textContent} ` } : NOTHING;
       if (e.shadowRoot) watch(e.shadowRoot);
+      const nth = (outer.kids.get(tag) ?? 0) + 1, spot = [...`${tag}${nth}`].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) | 0, outer.spot ^ 0x9e3779b);
+      outer.kids.set(tag, nth);
       const id = idOf(e), style = outer.hidden ? null : getComputedStyle(e), hidden = !style || style.display === 'none', shown = !hidden && style!.visibility === 'visible';
       const place = nodes.push(undefined as never) - 1; // A parent comes before its children.
       const input = e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement || e instanceof HTMLSelectElement ? e : null;
@@ -457,10 +530,11 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
       // Whether people can see it: is it transparent, cut off, or somewhere scrolling cannot reach?
       if (!hidden && !places && unrolled(e, style!)) { stopped = true; return NOTHING; }
       const { reach, alpha, cut, kept } = hidden ? { ...outer, cut: false } : enter(e, style!, r, outer);
-      const inner: Outer = { id, hidden: hidden || style!.contentVisibility === 'hidden', off: outer.off || marked || (native && tag !== 'FIELDSET'), label: inLabel, moving, alpha, reach, kept, dx, dy, style: style ?? undefined, up: outer };
+      const rich = outer.rich || (e as HTMLElement).isContentEditable === true;
+      const inner: Outer = { id, hidden: hidden || style!.contentVisibility === 'hidden', off: outer.off || marked || (native && tag !== 'FIELDSET'), label: inLabel, moving, alpha, rich, reach, kept, dx, dy, spot, kids: new Map(), style: style ?? undefined, up: outer };
       const folded = tag === 'DETAILS' && !(e as HTMLDetailsElement).open ? { ...inner, hidden: true } : null, summary = folded && e.querySelector(':scope > summary');
 
-      let seen = '', said = '', told = e instanceof HTMLImageElement ? ` ${e.alt} ` : '', raw = '', joined = false, prose = false, own = '', aside = '', words = false, ink = false, legible: boolean | undefined;
+      let seen = '', said = '', told = e instanceof HTMLImageElement ? ` ${e.alt} ` : '', raw = '', joined = false, prose = false, own = '', aside = '', words = false, ink = false, legible: boolean | undefined, written: (Texts & { own: string }) | undefined;
       const shade = sealed.get(e), into = shade && !inner.hidden ? threaded(shade, inner) : undefined;
       let last: Node | undefined;
       /** Adds to the line, with a boundary where it meets an inner element. */
@@ -469,24 +543,36 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
       if (tag === 'BR') { seen = said = told = ' '; raw = '\n'; }
       else for (const n of e.shadowRoot ? e.shadowRoot.childNodes : e instanceof HTMLSlotElement && e.assignedNodes().length ? e.assignedNodes() : e.childNodes) {
         const place = into?.get(n), dim = place !== undefined && place.alpha < FAINT && alpha >= FAINT;
-        if (n.nodeType === 1) { const c = visit(n as Element, into ? place ?? { ...inner, hidden: true } : folded && n !== summary ? folded : inner); if (!dim) { if (c.raw) { add(n, c.raw); joined = false; } seen += c.seen; said += c.said; ink ||= c.ink; if ((n as Element).getAttribute('aria-hidden') !== 'true') told += c.told; } }
+        if (n.nodeType === 1) {
+          const c = visit(n as Element, into ? place ?? { ...inner, hidden: true } : folded && n !== summary ? folded : inner), silent = (n as Element).getAttribute('aria-hidden') === 'true', from = raw.length;
+          if (dim) continue;
+          if (c.written) written ??= { seen, said, told, raw, own };
+          if (c.raw) { add(n, c.raw); joined = false; }
+          if (written) {
+            const w = c.written ?? c;
+            written.seen += w.seen; written.said += w.said; if (!silent) written.told += w.told;
+            if (raw.length > from) written.raw += raw.slice(from, raw.length - c.raw.length) + w.raw;
+          }
+          seen += c.seen; said += c.said; ink ||= c.ink; if (!silent) told += c.told;
+        }
         else if (n.nodeType === 3 && shown && !input && (!into || (place && !dim))) {
           // Text slotted into a closed shadow root, or written in an element without a box, is judged by where the text is.
           const home = place ?? (!r.width && !r.height && style!.display === 'contents' ? inner : undefined);
           if (home) { const g = document.createRange(); g.selectNode(n); legible = home.style!.visibility === 'visible' && !missed(g.getBoundingClientRect(), home.reach, home.kept) && !illegible(home.style!, r, home.up!); }
-          const t = n.nodeValue ?? '', how = style!.textTransform;
+          const t = n.nodeValue ?? '', as = cased(style!.textTransform, t);
           if (!words && /\S/.test(t)) words = true;
-          const as = how === 'uppercase' ? t.toUpperCase() : how === 'lowercase' ? t.toLowerCase() : t;
+          if (as !== t) written ??= { seen, said, told, raw, own };
           said += as;
           told += as;
-          const before = seen;
-          if (words && (legible ??= !cut && !illegible(style!, r, outer))) { seen += as; own += as; } else if (words) aside += as; else seen += as;
-          if (seen !== before) { if (joined) { raw += as; last = n; } else add(n, as); joined = true; if (words && !prose && e.firstElementChild) prose = /^[^\p{L}\p{N}]*(\p{L}{2}|\p{L}+\s)/u.test(as); }
+          if (written) { written.said += t; written.told += t; }
+          const before = seen, from = raw.length;
+          if (words && (legible ??= !cut && !illegible(style!, r, outer))) { seen += as; own += as; if (written) { written.seen += t; written.own += t; } } else if (words) aside += as; else { seen += as; if (written) written.seen += t; }
+          if (seen !== before) { if (joined) { raw += as; last = n; } else add(n, as); if (written && raw.length > from) written.raw += raw.slice(from, raw.length - as.length) + t; joined = true; if (words && !prose && e.firstElementChild) prose = /^[^\p{L}\p{N}]*(\p{L}{2}|\p{L}+\s)/u.test(as); }
         }
       }
-      if (input) seen = said = told = raw = '';
+      if (input) { seen = said = told = raw = ''; written = undefined; }
       // Some buttons have their text as a value: <input type="submit" value="Save">.
-      const caption = e instanceof HTMLInputElement && /^(submit|button|reset)$/.test(e.type) ? squash(e.value) : '';
+      const value = e instanceof HTMLInputElement && /^(submit|button|reset)$/.test(e.type) ? squash(e.value) : '', caption = value && style ? cased(style.textTransform, value) : value;
       const role = roleOf(e, words), faint = alpha < FAINT;
       let at = { x: r.x + dx, y: r.y + dy, width: was?.width || r.width, height: was?.height || r.height }, drawn = shown && r.width > 0 && r.height > 0;
       // Text is drawn even without a box, as with display: contents. Take the place of the text as the place of the element.
@@ -501,37 +587,51 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
       if (visible && !empty) ink = true; else visible = false;
       // Checkboxes and code fields are often hidden and drawn with other elements. People tap the label or that drawing.
       if (input && drawn && !visible) {
-        const drawnLabel = [...input.labels ?? []].find((l) => { const b = l.getBoundingClientRect(); return b.width > 1 && b.height > 1 && l.checkVisibility({ opacityProperty: true, visibilityProperty: true }); });
+        // Tapping its label does not open a select box, so the label cannot stand in for one that is hidden.
+        const drawnLabel = input instanceof HTMLSelectElement ? undefined : [...input.labels ?? []].find((l) => { const b = l.getBoundingClientRect(); return b.width > 1 && b.height > 1 && l.checkVisibility({ opacityProperty: true, visibilityProperty: true }); });
         if (drawnLabel) { const b = drawnLabel.getBoundingClientRect(), there = places?.get(drawnLabel); visible = true; at = there ?? { x: b.x + dx, y: b.y + dy, width: b.width, height: b.height }; } else if (!cut && style!.pointerEvents !== 'none') visible = true;
       }
-      const heard = (said === seen ? read : squash(said)) || caption || (ICONS.has(role) && visible && e instanceof HTMLElement && e.firstElementChild && !squash(told) ? squash(e.innerText) : ''), // A picture button whose name is hidden by making it transparent.
-         plain = visible ? read || (caption && !illegible(style!, r, outer) ? caption : '') : heard, text = plain || (ICONS.has(role) ? heard : '');
       const secure = e instanceof HTMLInputElement && e.type === 'password', tick = e instanceof HTMLInputElement && /^(checkbox|radio)$/.test(e.type);
       const typed = input ? !/^(checkbox|radio|button|submit|reset|image|file|hidden|select.*)$/.test(input.type) : (role === 'textbox' || role === 'combobox') && (e as HTMLElement).isContentEditable;
       const testId = e.getAttribute('data-testid') || e.id || undefined;
-      // Do not send all of the text again for every element that wraps the whole screen.
-      const sent = testId || words || text.length <= 500 ? text : `${text.slice(0, 500)}…`, name = nameOf(e, role, ICONS.has(role) || role === 'checkbox' || role === 'radio' || role === 'switch' ? squash(told) || heard : text);
       const inField = input instanceof HTMLSelectElement ? !input.multiple && input.size <= 1 && input.selectedOptions[0]?.label : input?.matches(':placeholder-shown') ? (input as HTMLInputElement).placeholder : /^(text|search|email|url|tel|number|textarea)$/.test(input?.type ?? '') && input!.value;
       // Elements that start their own line, and buttons, also send the text with boundaries. If there are more lines inside, those are sent on their own.
-      const control = input !== null || tag === 'BUTTON' || e.getAttribute('role') === 'button', across = !hidden && /^(inline|contents|ruby)/.test(style!.display), listed = caption && visible ? caption : raw, folds = e instanceof HTMLOptionElement && r.width === 0; // The list of a closed select box is not visible.
-      const line = !faint && !folds && (control || !across) && /[^\s\u0001-\u0004]/.test(listed) ? listed.replace(/[^\S\n]+/g, ' ').replace(/ ?\n[ \n]*/g, '\n').replace(/^[\s\u0002]+|[\s\u0002]+$/g, '') : undefined;
+      const control = input !== null || tag === 'BUTTON' || e.getAttribute('role') === 'button', across = !hidden && /^(inline|contents|ruby)/.test(style!.display), folds = e instanceof HTMLOptionElement && r.width === 0; // The list of a closed select box is not visible.
+      const wording = (t: Texts & { own: string }, caption: string) => {
+        const read = squash(t.seen), heard = (t.said === t.seen ? read : squash(t.said)) || caption || (ICONS.has(role) && visible && e instanceof HTMLElement && e.firstElementChild && !squash(t.told) ? squash(e.innerText) : ''), // A picture button whose name is hidden by making it transparent.
+          plain = visible ? read || (caption && !illegible(style!, r, outer) ? caption : '') : heard, text = plain || (ICONS.has(role) ? heard : ''), listed = caption && visible ? caption : t.raw;
+        return {
+          plain, text: testId || words ? text : cutAt(text, 500, '…'), // Do not send all of the text again for every element that wraps the whole screen.
+          name: nameOf(e, role, ICONS.has(role) || role === 'checkbox' || role === 'radio' || role === 'switch' ? squash(t.told) || heard : text) || undefined,
+          own: ICONS.has(role) && role !== 'heading' && squash(t.own) !== text ? squash(t.own) || undefined : undefined,
+          line: !faint && !folds && (control || !across) && /[^\s\u0001-\u0004]/.test(listed) ? listed.replace(/[^\S\n]+/g, ' ').replace(/ ?\n[ \n]*/g, '\n').replace(/^[\s\u0002]+|[\s\u0002]+$/g, '') : undefined,
+        };
+      };
+      const { plain, text, name, line, own: direct } = wording({ seen, said, told, raw, own }, caption), code = written || caption !== value ? wording(written ?? { seen, said, told, raw, own }, value) : undefined;
+      const other = code && { ...(code.name !== name && { name: code.name }), ...(code.text !== text && { text: code.text }), ...(code.own !== direct && { own: code.own }), ...(code.line !== line && { line: code.line }) };
       nodes[place] = {
         id, up: outer.id, role, secure: secure ? 1 : undefined, testId,
-        name: name && name === sent ? 1 : name || undefined, text: sent || undefined,
-        value: input && !secure && !tick ? input.value : undefined,
-        own: ICONS.has(role) && role !== 'heading' && squash(own) !== text ? squash(own) || undefined : undefined,
+        name: name && name === text ? 1 : name, text: text || undefined, written: other && Object.keys(other).length ? other : undefined,
+        value: input && !secure && !tick ? (input instanceof HTMLSelectElement ? [...input.selectedOptions].map((o) => squash(o.label)).join(', ') : input.value) : undefined,
+        own: direct,
         aside: aside && visible ? squash(aside) : undefined,
-        silent: visible && !plain && text ? 1 : undefined, line: line === undefined ? undefined : line === sent ? 1 : line, prose: prose ? 1 : undefined, drawn: inField || undefined, hint: inField && input!.matches(':placeholder-shown') ? 1 : undefined,
+        silent: visible && !plain && text ? 1 : undefined, line: line === undefined ? undefined : line === text ? 1 : line, spot: line === undefined ? undefined : spot, live: !hidden && text && e.matches(LIVE) ? 1 : undefined, prose: prose ? 1 : undefined, drawn: inField || undefined, hint: inField && input!.matches(':placeholder-shown') ? 1 : undefined,
         at: [round(at.x), round(at.y), round(at.width), round(at.height)],
         hidden: visible ? undefined : !drawn ? 1 : cut ? 'cut' : faint ? 'faint' : 'empty',
-        faint: drawn && !cut && !visible ? 1 : undefined,
+        faint: drawn && !cut && !visible ? 1 : undefined, dim: visible && alpha < 1 ? round(alpha * 100) / 100 : undefined,
         off: outer.off || native || marked || inLabel ? 1 : undefined,
         anchor: e instanceof HTMLAnchorElement && /^#[^/!]/.test(e.hash) && e.href.split('#')[0] === location.href.split('#')[0] ? 1 : undefined, // "#/orders" is another screen.
         unsupported: e instanceof HTMLSelectElement || e instanceof HTMLOptionElement ? 'choose' : input?.type === 'file' ? 'upload' : undefined,
         editable: typed && !(input as HTMLInputElement | null)?.readOnly ? 1 : undefined,
+        rich: rich ? 1 : undefined,
+        called: input && !e.getAttribute('aria-label') && !e.getAttribute('aria-labelledby') && [...input.labels ?? []].some(pennedIn) ? 1 : undefined,
         checked: tick ? (e as HTMLInputElement).checked : e.hasAttribute('aria-checked') ? e.getAttribute('aria-checked') === 'true' : undefined,
         focused: e === focus && e !== document.body ? 1 : undefined,
         moving: moving ? 1 : undefined,
+        row: tag === 'TR' || tag === 'ARTICLE' || /^(row|article|treeitem)$/.test(e.getAttribute('role') ?? '') ? 1 : undefined,
+        // rowSpan is 0 for a cell that goes on until the end of the table.
+        cell: e instanceof HTMLTableCellElement ? e.rowSpan || 1_000 : /^((grid)?cell|(row|column)header)$/.test(e.getAttribute('role') ?? '') ? 1 : undefined,
+        kind: kindOf(e.getAttribute('role') === 'columnheader' ? 'TH' : tag, e),
       };
       if (line !== undefined) lined.push({ place, e, r });
       const kind = hidden ? undefined : e.matches(DIALOG) ? 'dialog' : style!.position === 'fixed' ? 'fixed' : style!.position === 'absolute' ? 'placed' : undefined;
@@ -539,33 +639,76 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
       if ((tag === 'IFRAME' || tag === 'CANVAS') && shown && r.width >= 10 && r.height >= 10) unseen.push({ id, what: tag === 'IFRAME' ? `iframe ${(e as HTMLIFrameElement).src.split(/[?#]/)[0]}` : 'canvas' });
       // The text of elements that start their own line is not glued together.
       if (hidden || (alpha < FAINT && outer.alpha >= FAINT)) return NOTHING;
-      if (control) raw = `\u0001${(line ?? '').replace(/[\u0001-\u0004]/g, '').replace(/\n/g, ' ')}\u0004`; else if (!across) raw = '\n';
-      return across ? { seen, said, told, raw, ink } : { seen: ` ${seen} `, said: ` ${said} `, told: ` ${told} `, raw, ink };
+      // The name of a button is made of the names inside it, not only of the text inside it.
+      const given = squash(e.getAttribute('aria-label'));
+      const passed = (t: Texts, line: string | undefined): Texts => {
+        const told = given ? ` ${given} ` : t.told, raw = control ? `\u0001${(line ?? '').replace(/[\u0001-\u0004]/g, '').replace(/\n/g, ' ')}\u0004` : across ? t.raw : '\n';
+        return across ? { seen: t.seen, said: t.said, told, raw } : { seen: ` ${t.seen} `, said: ` ${t.said} `, told: ` ${told} `, raw };
+      };
+      return { ...passed({ seen, said, told, raw }, line), ink, written: code && passed(written ?? { seen, said, told, raw }, code.line) };
     };
-    if (document.body) visit(document.body, { hidden: false, off: false, label: false, moving: false, alpha: parseFloat(getComputedStyle(document.documentElement).opacity), reach: page, dx: 0, dy: 0 });
+    if (document.body) visit(document.body, { hidden: false, off: false, label: false, moving: false, alpha: parseFloat(getComputedStyle(document.documentElement).opacity), rich: false, reach: page, dx: 0, dy: 0, spot: 0, kids: new Map() });
     if (stopped) return undefined;
     overlaps(nodes, lined, layers);
-    return { nodes, unseen, slots: slotsNow(), revision, width: innerWidth, height: innerHeight };
+    return { nodes, kinds: [...kinds.keys()], unseen, slots: slotsNow(), revision, width: innerWidth, height: innerHeight };
   };
 
   const frame = () => new Promise((r) => requestAnimationFrame(r));
+  /** How long nothing but a trinket has to change. */
+  const CALM_MS = 300;
   // There is no point in waiting for animations that never end, such as a spinning icon. Only the elements in them are marked as moving.
   const forever = (a: Animation) => a.effect?.getTiming().iterations === Infinity;
-  const moving = () => document.getAnimations().some((a) => a.playState === 'running' && !forever(a));
-  const read: PageAgent['read'] = async (settleMs) => {
+  /** The longest time that a page takes to fade into the next one. */
+  const SWAP_MS = 1_000;
+  /**
+   * A message such as "Added" may be shown by one animation: two seconds as it is, then it fades out. Waiting for the end of it would mean to look when the message is gone.
+   * So an animation that has not begun to change a visible element yet, or that takes long until something is out of sight, is no reason to wait.
+   */
+  const idle = (a: Animation) => {
+    const { effect } = a, t = effect?.getComputedTiming(), now = Number(a.currentTime ?? 0);
+    if (!(effect instanceof KeyframeEffect) || !t || !effect.target) return false;
+    // An error that is about to come up is transparent until then.
+    if (now < (t.delay ?? 0) - CALM_MS) return parseFloat(getComputedStyle(effect.target).opacity) >= FAINT;
+    const last = effect.getKeyframes().at(-1);
+    return t.direction === 'normal' && Number(t.endTime) - now > SWAP_MS && !!last && (parseFloat(String(last.opacity)) < FAINT || last.visibility === 'hidden' || /translate\w*\([^)]*[1-9]/.test(String(last.transform)));
+  };
+  const moving = (but?: (a: Animation) => boolean) => document.getAnimations().some((a) => a.playState === 'running' && !forever(a) && !idle(a) && !but?.(a));
+  /** The bar of a message is often drawn with ::after, or runs out as an animation. */
+  const bar = (a: Animation) => {
+    const { target, pseudoElement: part } = (a.effect ?? {}) as Partial<KeyframeEffect>;
+    if (!target || !part) return trinket(target);
+    const s = getComputedStyle(target, part); return /^(""|none|normal)$/.test(s.content) && Math.min(parseFloat(s.width), parseFloat(s.height)) <= 64;
+  };
+  const read: PageAgent['read'] = async (settleMs, more) => {
+    spare = more;
     await frame();
-    let settled = false;
+    let settled = false, calm = false;
     if (settleMs > 0) {
       // The screen has settled if the DOM, the field values and the animations all stay the same for one frame. Only then is everything read, once.
       const deadline = performance.now() + settleMs;
-      while (!settled && performance.now() < deadline) {
+      settling = true;
+      for (let since = performance.now(), last = loud; !settled && !calm && performance.now() < deadline;) {
         const at = revision, values = silent(), quiet = !moving();
         await frame();
-        settled = quiet && !moving() && revision === at && silent() === values;
+        const same = silent() === values;
+        settled = quiet && !moving() && revision === at && same;
+        if (loud !== last || !same || moving(bar)) { last = loud; since = performance.now(); } else calm = !settled && performance.now() - since >= CALM_MS;
       }
+      settling = false;
     }
-    return JSON.stringify({ ...readOnce(), settled });
+    const page = readOnce(), bare = !page.unseen.length && !page.nodes.some((n) => n.line !== undefined && !n.hidden) && document.body && !draws(document.body);
+    return JSON.stringify({ ...page, settled, calm: calm || undefined, blank: bare || undefined });
   };
+
+  /** Whether anything inside is drawn that is not text. The background of a box as large as the screen does not count, since an app that has crashed may leave that. */
+  const draws = (box: Element): boolean => [...kids(box)].some((e) => {
+    const s = getComputedStyle(e), r = e.getBoundingClientRect(), seen = (color: string) => !/^transparent$|, 0\)$|\/ 0\)$/.test(color);
+    if (s.display === 'none' || s.opacity === '0' || e.matches('script, style, template, noscript')) return false;
+    const paints = s.visibility === 'visible' && r.width > 0 && r.height > 0 && (e.matches('img, svg, canvas, video, iframe, object, embed, input, textarea, select, button, progress, meter, hr, audio, [contenteditable]')
+      || s.backgroundImage !== 'none' || ['Top', 'Right', 'Bottom', 'Left'].some((side) => parseFloat(s[`border${side}Width` as 'borderTopWidth']) > 0 && seen(s[`border${side}Color` as 'borderTopColor']))
+      || (seen(s.backgroundColor) && r.width * r.height < (innerWidth * innerHeight) / 2) || DRAWN.some((which) => !/^(none|normal)$/.test(getComputedStyle(e, which).content)));
+    return paints || draws(e);
+  });
 
   // Finds changes that cause no event, such as a field value set by code.
   const silent = () => [...document.querySelectorAll('input,textarea,select')].map((e) => { const i = e as HTMLInputElement; return `${i.value.length}:${i.type === 'password' ? '' : i.value}:${i.checked}`; }).join('|');
@@ -573,14 +716,32 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
   // This has to be registered before any code of the page to be able to block clicks that go to another element.
   let armed: { target: Element; at: Point; seen?: Reception | Told; tell?: (r: Reception | Told) => void } | undefined;
   const decide = (r: Reception | Told) => { if (armed && !armed.seen) { armed.seen = r; armed.tell?.(r); } };
-  for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu']) window.addEventListener(t, (ev) => {
+  const guard = (ev: Event) => {
     if (!armed || !ev.isTrusted) return;
     const hit = ev.composedPath()[0] as Element;
     decide(belongs(hit, armed.target) ? { kind: 'yes' } : { kind: 'blocked', by: label(hit) });
     if (armed.seen!.kind === 'blocked') { ev.preventDefault(); ev.stopImmediatePropagation(); }
-  }, { capture: true });
+  };
+  for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu']) window.addEventListener(t, guard, { capture: true });
+  /** The last time the page loaded, or got or ran a piece of code that takes long. */
+  let ran = 0;
+  for (const type of ['resource', 'longtask']) try {
+    new PerformanceObserver((list) => { for (const e of list.getEntries()) if (type === 'longtask' || (e as PerformanceResourceTiming).initiatorType === 'script') ran = Math.max(ran, e.startTime + e.duration); }).observe({ type, buffered: true });
+  } catch { /* An old browser does not report long tasks. */ }
+  const PRESSABLE = 'button, a[href], input, select, textarea, summary, label, [role=button], [role=link], [role=tab], [role^=menuitem], [role=option], [role=switch], [role=checkbox], [role=radio], [role=combobox]';
   const belongs = (hit: Element, target: Element) => {
     for (let e: Node | null = hit; e; e = (e as Element).assignedSlot ?? e.parentNode ?? (e as ShadowRoot).host ?? null) if (e === target) return true;
+    // The ::before of a link often lies over its own text to make the whole row a link. Tapping it is tapping the link.
+    let around = target.matches(PRESSABLE) ? null : outward(target);
+    while (around && !around.matches(PRESSABLE)) around = outward(around);
+    if (around === hit) return true;
+    // The same is done with an empty layer inside the link. Something that people tap by itself or that covers only a part, such as a heart on a card, is not looked past.
+    if (around && around.contains(hit) && hit.closest(PRESSABLE) === around && !hit.childElementCount && !/\S/.test(hit.textContent ?? '') && !hit.matches('img, svg, svg *, canvas, video, iframe')) {
+      const over = hit.getBoundingClientRect(), under = target.getBoundingClientRect();
+      if (over.left <= under.left + 1 && over.top <= under.top + 1 && over.right >= under.right - 1 && over.bottom >= under.bottom - 1) return true;
+    }
+    // The text of many buttons takes no touches itself, and the button around it does. Something that people tap by itself, such as a button that is off, is not looked past.
+    for (let e: Element | null = target; e && getComputedStyle(e).pointerEvents === 'none' && !e.matches(PRESSABLE); e = outward(e)) if (outward(e) === hit) return !!hit.closest(PRESSABLE) || getComputedStyle(hit).cursor === 'pointer';
     // Tapping a link inside a label activates the link, not the checkbox.
     return hit.closest?.('label, a[href], button')?.matches('label') === true && hit.closest('label')!.control === target;
   };
@@ -950,8 +1111,8 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
   interface Item extends Box { e: Element; which?: string; frame?: Frame; loose?: boolean }
   /** own is the group of the element's box and inner is the group of the text in it. shapes are the elements, itself included, that cut a shape with clip-path. */
   interface Home { own?: Frame; inner?: Frame; shapes: Element[] }
-  /** The result of going through the whole screen once. items are grouped by what scrolls together. strangers are elements we have to ask about closed shadow roots, stirred are the properties changed by animations, and bases are the answers of baseOf. */
-  interface Area { root: Frame; source: Element; items: Map<Frame | undefined, Item[]>; homes: Map<Element, Home>; sticky: Frame[]; strangers: Element[]; stirred: Map<Element, Set<string>>; steps: Map<Element, Step>; paths: Map<Element, Step[]>; bases: [Map<Element, Element | null>, Map<Element, Element | null>] }
+  /** The result of going through the whole screen once. items are grouped by what scrolls together. strangers are elements we have to ask about closed shadow roots, stirred are the properties changed by animations, and reaches and bases are the answers of reachOf and baseOf. */
+  interface Area { root: Frame; source: Element; items: Map<Frame | undefined, Item[]>; homes: Map<Element, Home>; sticky: Frame[]; strangers: Element[]; stirred: Map<Element, Set<string>>; steps: Map<Element, Step>; paths: Map<Element, Step[]>; reaches: Map<Frame | undefined, Box>; bases: [Map<Element, Element | null>, Map<Element, Element | null>] }
   let area: Area | undefined;
   const mover = (f: Frame | undefined): Frame | undefined => { while (f && !f.moves) f = f.up; return f; };
   /** The group a floating element is placed in. */
@@ -979,7 +1140,7 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
   const areaNow = (): Area => {
     if (area) return area;
     const root: Frame = { e: document.scrollingElement ?? document.documentElement, cuts: false, moves: true }, source = portOf();
-    const { items, sticky, strangers, stirred } = area = { root, source, items: new Map(), homes: new Map(), sticky: [], strangers: [], stirred: new Map(), steps: new Map(), paths: new Map(), bases: [new Map(), new Map()] } as Area;
+    const { items, sticky, strangers, stirred } = area = { root, source, items: new Map(), homes: new Map(), sticky: [], strangers: [], stirred: new Map(), steps: new Map(), paths: new Map(), reaches: new Map(), bases: [new Map(), new Map()] } as Area;
     const add = (group: Frame | undefined, item: Item) => { const all = items.get(group); if (all) all.push(item); else items.set(group, [item]); };
     /** Whether it is drawn. display: contents draws its inside although it has no box. */
     const drawn = (e: Element) => e.checkVisibility() || getComputedStyle(e).display === 'contents';
@@ -1506,6 +1667,8 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
   // Fields whose value is set rather than typed, and their formats.
   const FORMATS: Record<string, string> = { date: '2026-12-23', time: '09:30', 'datetime-local': '2026-12-23T09:30', month: '2026-12', week: '2026-W52', color: '#1a2b3c', range: '50' };
   const LONG = 100;
+  /** What a link can hold besides text. */
+  const FILLED = 'button, [role=button], input, img, svg, picture, video';
   const full = (e: Element) => e instanceof HTMLInputElement && e.maxLength > 0 && e.value.length >= e.maxLength;
   /** Whether these fields share one value. If their lengths differ, as in the 3-3-4 of a phone number, only short number fields count. */
   const twin = (a: Element, b: Element) => a instanceof HTMLInputElement && b instanceof HTMLInputElement && a.type === b.type && !b.value && (a.maxLength === b.maxLength || (a.maxLength > 0 && b.maxLength > 0 && Math.max(a.maxLength, b.maxLength) <= 6 && /^\d+$/.test(a.value)));
@@ -1515,7 +1678,74 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
   /** The element that took the wheel and the ones around it. */
   const takers: EventTarget[][] = [];
   let tints: (() => void)[] = [];
+  /** Emoji and icon fonts, which have their own colors. */
+  const PICTORIAL = /^([\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\p{Co}\u200d\ufe0e\ufe0f\s]|[0-9#*]\ufe0f?\u20e3)+$/u;
   let covers: { e: HTMLElement; before: string | null }[] = [];
+
+  /** The lines that a select box offers. Some apps hide the first one, which only says what to do. */
+  const offered = (e: HTMLSelectElement) => [...e.options].filter((o) => !o.hidden && getComputedStyle(o).display !== 'none' && !(o.parentElement as HTMLElement).hidden);
+  const locked = (o: HTMLOptionElement) => o.disabled || (o.parentElement instanceof HTMLOptGroupElement && o.parentElement.disabled);
+
+  // Texts that CSS draws with ::before and ::after. The page knows what they say, but only the browser knows where they are (TextPlace).
+  let writers: Element[] = [];
+  const tidy = (t: string) => t.replace(/[\u200b-\u200d\u2060\ufeff]/g, '').replace(/\s+/g, ' ').trim();
+  /** The texts in the content of a ::before or ::after. null is a counter, whose number only the browser knows. What follows the / is only read by screen readers. */
+  const textsIn = (content: string): (string | null)[] => [...content.replace(/ \/ "(?:[^"\\]|\\.)*"$/, '').matchAll(/(counters?)\([^)]*\)|[\w-]+\((?:[^"()]|"(?:[^"\\]|\\.)*"|\([^()]*\))*\)|"((?:[^"\\]|\\.)*)"/g)]
+    .flatMap(([, counter, t]) => (counter ? [null] : t === undefined ? [] : [t.replace(/\\([0-9a-f]{1,6}) ?|\\(.)/gi, (_, code?: string, c?: string) => (code ? String.fromCodePoint(parseInt(code, 16)) : c!))]));
+  const mayWrite = (content: string, want: string): boolean => {
+    if (content === 'none' || content === 'normal' || !/"|counter/.test(content)) return false;
+    const all = textsIn(content);
+    if (!all.includes(null)) return tidy(all.join('')).toLowerCase().includes(want);
+    return /^\W{0,2}[\da-z.]{1,6}\W{0,2}$/.test(want) || all.some((t) => { const w = tidy(t ?? '').toLowerCase(); return w !== '' && (want.includes(w) || w.includes(want)); });
+  };
+  let brush: OffscreenCanvasRenderingContext2D | null | undefined;
+  const wide = (font: string, t: string) => { brush ??= new OffscreenCanvas(1, 1).getContext('2d'); if (!brush) return NaN; brush.font = font; return brush.measureText(t).width; };
+  /** Whether people could read it, wherever it is. Tooltips that are not shown yet and icon fonts that turn a word into a picture do not count. */
+  const legibly = (e: Element, q: CSSStyleDeclaration, t: string): boolean => {
+    let boxed: Element | null = e, alpha = parseFloat(q.opacity);
+    while (boxed && getComputedStyle(boxed).display === 'contents') boxed = outward(boxed);
+    if (!boxed?.checkVisibility() || q.display === 'none' || q.visibility !== 'visible' || parseFloat(q.fontSize) < 2 || q.maskImage !== 'none' || /opacity\(0/.test(q.filter)) return false;
+    if (alphaOf((q as { webkitTextFillColor?: string }).webkitTextFillColor || q.color) < FAINT && q.textShadow === 'none' && !q.getPropertyValue('-webkit-background-clip').includes('text')) return false;
+    for (let n: Element | null = e; n; n = outward(n)) {
+      const s = getComputedStyle(n);
+      alpha *= parseFloat(s.opacity);
+      if (erased(s, n.getBoundingClientRect(), /absolute|fixed/.test(s.position))) return false;
+      if (n.matches(TOP)) break;
+    }
+    return alpha >= FAINT && !/icon|symbol|glyph|awesome/i.test(q.fontFamily) && !(/^[a-z][a-z0-9_]{2,}$/.test(t) && wide(`${q.fontSize} ${q.fontFamily}`, t) < 0.55 * wide(`${q.fontSize} sans-serif`, t));
+  };
+  /** The group that a ::before or ::after moves with, and the elements that cut a shape out of it. */
+  const pinned = (e: Element, q: CSSStyleDeclaration): Pick<Home, 'inner' | 'shapes'> => { const { inner, shapes } = homeOf(e); return { inner: /absolute|fixed/.test(q.position) ? raised(e, q.position === 'fixed') : inner, shapes }; };
+  /** What clip-path leaves of an element, as far as we can tell. */
+  const shapeOf = (e: Element) => { const r = e.getBoundingClientRect(); return trimmed(getComputedStyle(e), r, e instanceof HTMLElement && e.offsetWidth ? r.width / e.offsetWidth : 1); };
+  /** The range where things in that group can be seen, including what scrolling can reach. */
+  const reachOf = (f: Frame | undefined): Box => {
+    const { root, source, reaches } = areaNow(), known = reaches.get(f);
+    if (known) return known;
+    const outer = f && f !== root ? reachOf(f.up) : undefined, reach = !f ? { l: 0, t: 0, r: innerWidth, b: innerHeight } : !outer ? pageBox(source) : f.cuts ? clipOf(f.e, getComputedStyle(f.e), f.e.getBoundingClientRect(), outer, source) ?? outer : outer;
+    reaches.set(f, reach);
+    return reach;
+  };
+  /** The lines in which those words are. */
+  const linesAt = ({ text, lines }: TextPlace, want: string): DOMRect[] => {
+    // The same text as tidy makes, with the place of every character.
+    let t = '';
+    const from: number[] = [], found = new Set<TextPlace['lines'][number]>();
+    for (let i = 0; i < text.length; i++) for (const c of /[\u200b-\u200d\u2060\ufeff]/.test(text[i]!) || (/\s/.test(text[i]!) && t.endsWith(' ')) ? '' : /\s/.test(text[i]!) ? ' ' : text[i]!.toLowerCase()) { t += c; from.push(i); }
+    for (let i = t.indexOf(want); i >= 0; i = t.indexOf(want, i + 1)) for (const l of lines) if (l.from <= from[i + want.length - 1]! && l.to > from[i]!) found.add(l);
+    return [...found].map(({ at }) => new DOMRect(at.x, at.y, at.width, at.height));
+  };
+  /** The place of those words, as far as people can see them or scroll to them. */
+  const shownOf = (e: Element, q: CSSStyleDeclaration, place: TextPlace, want: string): Rect | undefined => {
+    const { inner, shapes } = pinned(e, q), own = place.box && new DOMRect(place.box.x, place.box.y, place.box.width, place.box.height);
+    if (own && erased(q, own, /absolute|fixed/.test(q.position))) return undefined;
+    let reach = reachOf(inner);
+    for (const left of [...shapes.map(shapeOf), own && trimmed(q, own, 1), own && q.display !== 'inline' && { l: q.overflowX === 'visible' ? -Infinity : own.left, t: q.overflowY === 'visible' ? -Infinity : own.top, r: q.overflowX === 'visible' ? Infinity : own.right, b: q.overflowY === 'visible' ? Infinity : own.bottom }]) if (left) reach = meet(reach, left);
+    const seen = linesAt(place, want).filter((r) => r.width >= 1 && r.height >= 1 && !missed(r, reach));
+    if (!seen.length) return undefined;
+    const x = Math.min(...seen.map((r) => r.left)), y = Math.min(...seen.map((r) => r.top));
+    return { x, y, width: Math.max(...seen.map((r) => r.right)) - x, height: Math.max(...seen.map((r) => r.bottom)) - y };
+  };
 
   const agent: PageAgent = {
     read,
@@ -1533,16 +1763,106 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
       };
       requestAnimationFrame(tick);
     }),
-    aim: (id, at) => {
+    lineAt: (id, line) => {
+      const target = byId.get(id)?.deref(), want = squash(line);
+      if (!target || !want) return undefined;
+      const texts = document.createTreeWalker(target, NodeFilter.SHOW_TEXT), g = document.createRange();
+      for (let n = texts.nextNode(); n; n = texts.nextNode()) {
+        const all = n.nodeValue!;
+        for (const [from, to] of [[0, all.length], ...[...all.matchAll(/[^\n]+/g)].map((m) => [m.index, m.index + m[0].length])] as [number, number][]) {
+          if (squash(all.slice(from, to)) !== want) continue;
+          g.setStart(n, from); g.setEnd(n, to);
+          const r = [...g.getClientRects()].find((q) => q.width > 0 && q.height > 0);
+          if (r) return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+        }
+      }
+      return undefined;
+    },
+    aim: (id, at, exact) => {
       const target = byId.get(id)?.deref();
       if (!target?.isConnected) return { kind: 'blocked', cause: 'gone' };
       // For a link broken into two lines, the center of the whole rectangle may be outside the text. Look at the center of each line.
       const boxes = [...target.getClientRects()], none = !boxes.some((b) => b.width > 0 && b.height > 0);
       const lines = (none ? inkOf(target) : boxes).map((r) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 }));
-      const spot = [at, ...(none || lines.length > 1 ? lines : [])].find((p) => { const hit = hitAt(p); return hit && belongs(hit, target); });
+      const spot = [at, ...(exact || !(none || lines.length > 1) ? [] : lines)].find((p) => { const hit = hitAt(p); return hit && belongs(hit, target); });
       if (!spot) { const hit = hitAt(at); return hit ? { kind: 'blocked', by: label(hit) } : { kind: 'blocked', cause: 'nothingThere' }; }
       armed = { target, at: spot };
       return { kind: 'yes', at: spot, faint: faint(target) && !(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) };
+    },
+    offers: (id, open) => {
+      const e = byId.get(id)?.deref();
+      if (!(e instanceof HTMLSelectElement)) return undefined;
+      if (open) e.focus({ preventScroll: true });
+      return offered(e).map((o) => ({ label: squash(o.label), group: o.parentElement instanceof HTMLOptGroupElement ? squash(o.parentElement.label) : undefined, off: locked(o) || undefined, chosen: o.selected || undefined }));
+    },
+    choose: (id, at, index, words) => {
+      const e = byId.get(id)?.deref(), hit = hitAt(at);
+      if (!(e instanceof HTMLSelectElement) || !e.isConnected) return { kind: 'blocked', cause: 'gone' };
+      if (!hit) return { kind: 'blocked', cause: 'nothingThere' };
+      if (!belongs(hit, e)) return { kind: 'blocked', by: label(hit) };
+      const o = offered(e)[index];
+      if (!o || squash(o.label) !== words || locked(o) || e.matches(':disabled')) return { kind: 'blocked', cause: 'changed' };
+      if (e.multiple) o.selected = true; else e.selectedIndex = o.index;
+      // The browser draws the list outside of the page, so no tap can reach it. These are the events that the browser sends when a person has chosen.
+      e.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      e.dispatchEvent(new Event('change', { bubbles: true }));
+      return { kind: 'yes' };
+    },
+    hears: (listenersOf, id, at) => {
+      const load = (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.loadEventEnd, calm = load ? performance.now() - Math.max(load, ran) : 0, where = { page: `${location.origin}${location.pathname}?${[...new Set(new URLSearchParams(location.search).keys())].sort().join('&')}`, visit: `${epoch}` };
+      const target = byId.get(id)?.deref(), hit = hitAt(at), from = target && within(hit, target) ? hit! : target;
+      if (!from) return { by: 'maybe', calm, ...where };
+      const sends = (e: Element): e is HTMLButtonElement | HTMLInputElement => e.matches('button, input') && /^(submit|image)$/.test((e as HTMLButtonElement).type) && !!(e as HTMLButtonElement).form;
+      const listens = (n: EventTarget, submit = false) => Object.entries(listenersOf(n)).some(([type, all]) => (/^(click|dblclick|auxclick|contextmenu|mouse(down|up)|pointer(down|up)|touch(start|end)|focus(in)?)$/.test(type) || (submit && type === 'submit')) && all.some((l) => l.listener !== guard && l.listener !== felt));
+      const address = (to: string | null) => !/^(#|javascript:\s*(void\b.*|;)?)?$/i.test((to ?? '').trim());
+      /** The browser itself does something, and that is what the app means it to do. */
+      const works = (e: Element) => {
+        if (e.matches('a, area')) return (!pressed || alone(e, pressed)) && address(e.getAttribute('href') ?? e.getAttribute('xlink:href'));
+        if (sends(e)) return e.matches('[formaction], [formmethod]') || listens(e.form!, true) || (e.form!.method === 'get' ? address(e.form!.getAttribute('action')) : !/^\s*javascript:/i.test(e.form!.getAttribute('action') ?? ''));
+        return e.matches('input:not([type=button]), select, textarea, summary, label, option, video[controls], audio[controls], [type=reset], [popovertarget], [commandfor], [contenteditable]');
+      };
+      // Plain text is often tapped only to leave a field or to close a menu, and nothing listens to that.
+      let looks = getComputedStyle(from).cursor === 'pointer', submits = false;
+      /** A button was found on the way out. If a link is around it, as on a product card, the browser would follow the link, but the button is usually waiting for its code. */
+      let pressed: Element | undefined;
+      /** The link holds nothing but that button, so following the link is what the button is for. */
+      const alone = (link: Element, button: Element) => link.textContent!.trim() === button.textContent!.trim() && link.querySelectorAll(FILLED).length === button.querySelectorAll(FILLED).length + 1;
+      /** Nothing listens, but the browser does something: it follows the link around the button, or sends a form without an address to the same page. That may be what the app wants. */
+      let own = false;
+      /**
+       * React listens on the box it draws in, or on the whole document, from the start. It marks each element (__reactFiber$...) once it has taken it over.
+       * A part whose code has not arrived yet stands between the comments $ and /$ (& and /& for a hidden one) and has no mark. Elements that the app wrote as HTML never get one either, but have no comments around them.
+       */
+      const mark = (e: Node, name: string) => Object.keys(e).find((k) => k.startsWith(name));
+      const dry = (box: Node) => {
+        if (!mark(box, '__reactContainer$')) return false;
+        let e: Element | null = from, inner: Node | null = null;
+        for (; e && e !== box && !mark(e, '__reactFiber$'); e = outward(e)) inner = e;
+        if (!e || e === box) return true;
+        let depth = 0;
+        for (let n = inner?.previousSibling; n; n = n.previousSibling) if (n instanceof Comment) { if (/^\/[$&]$/.test(n.data)) depth++; else if (/^(\$[?!~]?|&)$/.test(n.data) && --depth < 0) return true; }
+        return false;
+      };
+      const roots = new Set<Node>();
+      for (let e: Element | null = from; e && e !== document.body && e !== document.documentElement; e = outward(e)) {
+        const root = e.getRootNode();
+        if (root instanceof ShadowRoot && !roots.has(root)) { roots.add(root); if (listens(root)) return { by: 'yes', calm, ...where }; }
+        if (works(e)) return { by: 'yes', calm, ...where };
+        if (listens(e)) {
+          if (looks && e !== from && dry(e)) return { by: 'no', calm: 0, ...where, ...(own && { own }) };
+          // The box around a button may listen for something else, such as a tap outside a menu.
+          const meant = e === from || !pressed || e.matches('button, a, [role=button]') || !!mark(from, '__reactFiber$');
+          return { by: meant ? 'yes' : 'maybe', calm, ...where, ...(!meant && !mark(e, '__reactContainer$') && { outer: true }) };
+        }
+        own ||= (sends(e) && e.form!.method === 'get' && !/^\s*javascript:/i.test(e.form!.getAttribute('action') ?? '')) || (e.matches('a, area') && address(e.getAttribute('href')));
+        if (e.matches('button, [role=button], input[type=button]')) pressed ??= e;
+        looks ||= e.matches('button, a, [role=button], [role=link], [role=tab], [role^=menuitem], [role=option], [role=switch], [role=checkbox], [role=radio], input');
+        submits ||= sends(e);
+      }
+      const page = [document.body, document.documentElement, document, window].filter((n) => n && listens(n, submits));
+      if (looks && page.some((n) => n instanceof Node && dry(n))) return { by: 'no', calm: 0, ...where, ...(own && { own }) };
+      const taken = !!mark(from, '__reactFiber$') || page.some((n) => n instanceof Node && mark(n, '__reactContainer$'));
+      return { by: !looks || page.length ? 'maybe' : 'no', calm, ...where, ...(own && { own }), ...(looks && page.length && !taken && { outer: true }) };
     },
     appears: async (id, timeoutMs) => {
       const e = byId.get(id)?.deref(), until = performance.now() + timeoutMs;
@@ -1643,6 +1963,18 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
     tint: async (ids, part) => {
       const nodes = ids.map((id) => byId.get(id)?.deref()), worded: Element[] = [];
       if (nodes.some((e) => !e?.isConnected)) return false;
+      if (part === '::before' || part === '::after') {
+        for (const e of nodes as Element[]) {
+          const q = getComputedStyle(e, part) as CSSStyleDeclaration & { webkitTextFillColor: string }, was = q.webkitTextFillColor, far = PICTORIAL.test(textsIn(q.content).join('')) ? 'transparent' : farFrom(was);
+          const change = (to: PropertyIndexedKeyframes) => { const a = e.animate(to, { duration: 1_000, fill: 'both', pseudoElement: part }); a.pause(); tints.push(() => a.cancel()); };
+          change({ color: [far, far] });
+          // The color stays the same if it is marked as important or has another one painted over it, which cannot be animated. Then hide all of it.
+          if (q.webkitTextFillColor === was) change({ opacity: [0, 0], clipPath: ['inset(100%)', 'inset(100%)'] });
+          if (q.webkitTextFillColor === was && q.opacity !== '0') return false;
+        }
+        await frame();
+        return true;
+      }
       for (const e of nodes as Element[]) if (stageOf(e, part).words) worded.push(e);
       else for (const x of [e, ...labelsOf(e)]) { const a = x.animate({ opacity: [0, 0], clipPath: ['inset(100%)', 'inset(100%)'] }, { duration: 1_000, fill: 'both' }); a.pause(); tints.push(() => a.cancel()); }
       if (worded.length) {
@@ -1652,7 +1984,7 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
           g.selectNodeContents(n);
           // The color of SVG text and selected text does not change, so their background is painted. Emoji and icon fonts with their own colors are made transparent.
           const css = owner instanceof SVGElement || (picked && !picked.isCollapsed && picked.containsNode(n, true)) ? 'background-color:#0f0'
-            : /^([\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\p{Co}\u200d\ufe0e\ufe0f\s]|[0-9#*]\ufe0f?\u20e3)+$/u.test(n.nodeValue ?? '') ? 'color:transparent;-webkit-text-fill-color:transparent'
+            : PICTORIAL.test(n.nodeValue ?? '') ? 'color:transparent;-webkit-text-fill-color:transparent'
             : ((far) => `color:${far};-webkit-text-fill-color:${far}`)(farFrom(getComputedStyle(owner).webkitTextFillColor));
           if (!marks.has(css)) { const mark = new Highlight(); mark.priority = 1e6; marks.set(css, mark); }
           marks.get(css)!.add(g);
@@ -1668,6 +2000,56 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
       return true;
     },
     untint: () => { for (const undo of tints.splice(0)) undo(); },
+    written: (words) => {
+      const want = tidy(words).toLowerCase();
+      writers = [];
+      const all = (root: ParentNode) => {
+        for (const e of root.querySelectorAll('*')) {
+          // Fields and pictures have no ::before or ::after, even if a style says so.
+          if (!/^(TEXTAREA|SELECT|IMG|VIDEO|AUDIO|CANVAS|IFRAME|EMBED|OBJECT|BR|WBR|SCRIPT|STYLE)$/.test(e.tagName) && !e.matches('input:not([type=checkbox], [type=radio])') && DRAWN.some((which) => mayWrite(getComputedStyle(e, which).content, want))) writers.push(e);
+          const shade = rootOf(e);
+          if (shade) all(shade);
+        }
+      };
+      if (want) all(document);
+      return writers.length;
+    },
+    writers: () => writers,
+    drawn: (words, places, last) => {
+      renew();
+      const want = tidy(words).toLowerCase(), found: Drawn[] = [];
+      for (const [i, e] of writers.entries()) for (const [k, which] of DRAWN.entries()) {
+        const q = getComputedStyle(e, which), place = places[2 * i + k], r = e.getBoundingClientRect();
+        if (!mayWrite(q.content, want)) continue;
+        const source = tidy(textsIn(q.content).join('')), text = tidy(place?.text ?? source);
+        if (!text.toLowerCase().includes(want) || !legibly(e, q, text)) continue;
+        // In a group that is only drawn once it comes into view, the text has no place yet.
+        if (!last && (place ? place.host && Math.abs(place.host.x - r.x) + Math.abs(place.host.y - r.y) > 1 : !unborn(e))) return null;
+        const at = place ? shownOf(e, q, place, want) : undefined, floating = /absolute|fixed/.test(q.position), own = [...e.childNodes].some((n) => n.nodeType === 3 && /\S/.test(n.nodeValue!));
+        if (place && !at) continue;
+        found.push({ host: idOf(e), text, ...(source !== text && source.toLowerCase() === text.toLowerCase() && { written: source }), before: which === '::before', as: own && !floating ? 'beside' : own || e.firstElementChild || rootOf(e) ? 'inside' : 'bare', at });
+      }
+      return found;
+    },
+    onScreen: ({ host, before, at }) => {
+      renew();
+      const e = byId.get(host)?.deref();
+      if (!e?.isConnected || !at) return null;
+      const { inner, shapes } = pinned(e, getComputedStyle(e, before ? '::before' : '::after'));
+      let box = meet({ l: at.x, t: at.y, r: at.x + at.width, b: at.y + at.height }, { l: 0, t: 0, r: innerWidth, b: innerHeight });
+      for (let f = inner; f; f = f.up) if (f.cuts) {
+        const s = getComputedStyle(f.e), b = innerOf(f.e), all = s.contentVisibility === 'auto' || /paint|content|strict/.test(s.contain), across = all || s.overflowX !== 'visible', down = all || s.overflowY !== 'visible';
+        box = meet(box, { l: across ? b.l : -Infinity, t: down ? b.t : -Infinity, r: across ? b.r : Infinity, b: down ? b.b : Infinity });
+      }
+      for (const left of shapes.map(shapeOf)) if (left) box = meet(box, left);
+      // One pixel along the edges is left out.
+      const l = Math.ceil(box.l + 1), t = Math.ceil(box.t + 1), width = Math.floor(box.r - 1) - l, height = Math.floor(box.b - 1) - t;
+      return width < 1 || height < 1 ? null : { x: l + scrollX, y: t + scrollY, width, height };
+    },
+    above: (host, at) => {
+      const e = byId.get(host)?.deref() ?? null, [hit] = inLight(() => pile(document, { x: at.x - scrollX + at.width / 2, y: at.y - scrollY + at.height / 2 }));
+      return hit && !within(e, hit) ? label(hit) : null;
+    },
     rolls: () => {
       if (!listening) { listening = true; addEventListener('wheel', (e) => { if (e.isTrusted) wheel = { e, path: e.composedPath() }; }, { capture: true, passive: true }); }
       const port = portOf(), root = scrollersOf(document.documentElement)[0], boxes: Element[] = root ? [root] : [];
@@ -1723,9 +2105,8 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
       const chars = [...text], first = chars.length > LONG ? [chars.slice(0, -1).join(''), chars.at(-1)!] : chars, used: HTMLElement[] = [e], value = () => used.map((u) => (u as HTMLInputElement).value).join('');
       /** The text that should still be in the field. A tag field takes what was written at every comma and empties itself. */
       let held = '', left: string[] = [];
-      /** The text the app has taken. It has to show up somewhere on the screen. */
-      const tags: string[] = [], onScreen = () => (document.body.innerText.match(/\p{L}+/gu) ?? []);
-      let had: string[] | undefined;
+      /** The text the app has taken. The engine looks for it on the screen. */
+      const tags: string[] = [];
       for (const [i, c] of first.entries()) {
         let to = used.at(-1)!;
         // Some apps move on to the next field when one is full, as with codes. Go on in the field they moved to.
@@ -1736,7 +2117,6 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
         const key = (type: string) => to.dispatchEvent(new KeyboardEvent(type, { key: c, keyCode: /^[a-z0-9]$/i.test(c) ? c.toUpperCase().charCodeAt(0) : 229, bubbles: true, cancelable: true, composed: true } as KeyboardEventInit));
         const keyed = [...c].length === 1 && c !== '\n';
         held = value();
-        if (/^[\s,;]$/.test(c) && held) had ??= onScreen();
         if (!keyed || key('keydown')) document.execCommand('insertText', false, c);
         if (keyed) key('keyup');
         await null; // Give the app a chance to update the screen before the next character.
@@ -1745,12 +2125,7 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
       if (!(e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement)) return { kind: 'yes' };
       const got = value(), before = left.join('').slice(0, -chars.at(-1)!.length);
       let how = compareTyped(left.join(''), got);
-      if (how === 'same' && tags.length) {
-        // It is shown as it is, or an address comes back as a name. If fewer new words appear than were taken, text was lost. A counter that changed does not count.
-        const kept = () => { const now = document.body.innerText; if (tags.every((t) => now.includes(t))) return true; const before = [...had!]; return onScreen().filter((t) => { const i = before.indexOf(t); if (i >= 0) before.splice(i, 1); return i < 0; }).length >= tags.length; };
-        for (const until = performance.now() + 1_000; !kept() && performance.now() < until; ) await frame();
-        how = kept() ? 'changed' : 'lost';
-      }
+      if (how === 'same' && tags.length) return { kind: 'yes', got, taken: tags };
       if (how === 'same') return { kind: 'yes' };
       // After the last digit of a code or a comma, the app may take the text and empty the field. If it was fine up to that point, nothing is missing.
       if (!got && before && compareTyped(before, held) !== 'lost') how = 'changed';

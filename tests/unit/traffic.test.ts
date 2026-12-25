@@ -44,7 +44,16 @@ test('Tells a connection that waits for news apart from a tap that has not been 
 
 test('Files for the screen do not count as sent, and watching starts again when they arrive', () => {
   const file = (at: number, done?: number): Call => ({ to: 'GET /words/ko.js', at, done, file: true });
-  assert.deepEqual(callsAfter([file(1_100, 1_400)], 1_000), { sent: [], waiting: [], from: 1_400 });
+  assert.partialDeepStrictEqual(callsAfter([file(1_100, 1_400)], 1_000), { sent: [], waiting: [], from: 1_400 });
   assert.equal(callsAfter([file(1_100)], 1_000).waiting.length, 1);
-  assert.deepEqual(callsAfter([file(100, 900)], 1_000), { sent: [], waiting: [], from: 1_000 });
+  assert.partialDeepStrictEqual(callsAfter([file(100, 900)], 1_000), { sent: [], waiting: [], from: 1_000 });
+});
+
+test('Tells when the app was already asking or listening before the tap, and when the last answer came', () => {
+  const get = (at: number, done?: number): Call => ({ to: 'GET /state', at, done }), save = (at: number, done?: number): Call => ({ to: 'POST /save', at, done });
+  assert.partialDeepStrictEqual(callsAfter([save(1_010, 1_200)], 1_000), { news: false, open: [], heard: 1_200 });
+  assert.equal(callsAfter([get(500), save(1_010, 1_200)], 1_000).news, true, 'a connection that was open before the tap and still is');
+  assert.equal(callsAfter([get(100, 110), get(400, 410), get(700, 710), get(1_000, 1_010), save(1_010, 1_200)], 1_000).news, true, 'a question that comes again and again');
+  assert.equal(callsAfter([get(100, 200), save(1_010, 1_200)], 1_000).news, false, 'something loaded long before');
+  assert.equal(callsAfter([save(1_010, 1_050), get(1_500, 1_600), get(2_000, 2_100), get(2_500)], 1_000).open.length, 1, 'a question about the work that has no answer yet');
 });

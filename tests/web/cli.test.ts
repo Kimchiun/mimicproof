@@ -26,7 +26,16 @@ before(async () => {
   await writeFile(join(dir, 'noapp.yaml'), 'name: 없는 앱\napp: shpo\nsteps:\n  - open\n');
 });
 after(async () => { server.closeAllConnections(); server.close(); await rm(dir, { recursive: true, force: true }); });
-const run = (...files: string[]) => new Promise<{ code: number; out: string }>((done) => { execFile(process.execPath, [cli, 'test', ...files, '--platform', 'web'], { cwd: dir, encoding: 'utf8' }, (e, out, err) => done({ code: Number(e?.code ?? 0), out: out + err })); });
+const inside = (cwd: string, ...args: string[]) => new Promise<{ code: number; out: string }>((done) => { execFile(process.execPath, [cli, ...args], { cwd, encoding: 'utf8' }, (e, out, err) => done({ code: Number(e?.code ?? 0), out: out + err })); });
+const run = (...files: string[]) => inside(dir, 'test', ...files, '--platform', 'web');
+/** Runs good.yaml with another config file. */
+const withConfig = async (config: string, ...args: string[]) => {
+  const other = await mkdtemp(join(tmpdir(), 'mimicproof-config-'));
+  try {
+    await writeFile(join(other, 'mimicproof.config.yaml'), config);
+    return await inside(other, 'test', join(dir, 'good.yaml'), ...args);
+  } finally { await rm(other, { recursive: true, force: true }); }
+};
 
 test('One wrong file does not stop the others, and files that could not run are counted', async () => {
   const { code, out } = await run('typo.yaml', 'good.yaml', 'noapp.yaml', 'missing.yaml');
@@ -75,4 +84,38 @@ test('When the time limit in the config file is wrong, does not blame an option 
   const out = await new Promise<string>((done) => { execFile(process.execPath, [cli, 'test', join(dir, 'good.yaml'), '--platform', 'web'], { cwd: sub, encoding: 'utf8' }, (_e, out, err) => done(out + err)); });
   assert.match(out, /sub-.*mimicproof\.config\.yaml: timeoutMs는 밀리초 단위이고 100 이상이어야 합니다/);
   assert.doesNotMatch(out, /--timeout/);
+});
+
+test('Runs without --platform where the app has settings', async () => {
+  const { code, out } = await inside(dir, 'test', 'good.yaml');
+  assert.match(out, /\[web\] 멀쩡함[\s\S]*1개 가운데 통과 1/);
+  assert.equal(code, 0);
+});
+
+test('Asks which platform to use when the app has settings for two, instead of choosing by itself', async () => {
+  const both = 'apps:\n  shop:\n    web: { url: "http://127.0.0.1:1/" }\n    android: { package: a.b }\n', { code, out } = await withConfig(both);
+  assert.match(out, /플랫폼이 둘 이상 적혀 있습니다: web, android\. [\s\S]*예: --platform web/);
+  assert.equal(code, 2);
+});
+
+test('Shows how to write the address when it is missing or in the wrong place', async () => {
+  for (const [config, url] of [
+    ['apps:\n  shop:\n', 'http://localhost:3000/'],
+    ['apps:\n  shop: http://127.0.0.1:1/\n', 'http://127.0.0.1:1/'],
+    ['apps:\n  shop:\n    web: http://127.0.0.1:1/\n', 'http://127.0.0.1:1/'],
+    ['apps:\n  shop:\n    url: http://127.0.0.1:1/\n', 'http://127.0.0.1:1/'],
+    ['apps:\n  shop:\n  web:\n    url: http://127.0.0.1:1/\n', 'http://localhost:3000/'],
+  ] as const) {
+    const { code, out } = await withConfig(config);
+    assert.ok(out.includes(`"shop"의 주소를 아래처럼 적어 주세요`) && out.includes(`  apps:\n    shop:\n      web:\n        url: ${url}`), `${config}\n${out}`);
+    assert.equal(code, 2);
+  }
+});
+
+test('An address without http:// is reported before a browser is opened', async () => {
+  for (const url of ['localhost:3000', 'www.example.com', '']) {
+    const { code, out } = await withConfig(`apps:\n  shop:\n    web:\n      url: ${url}\n`);
+    assert.match(out, /apps\.shop\.web\.url에는 http:\/\/localhost:3000\/ 같은 전체 주소가 필요합니다/);
+    assert.equal(code, 2);
+  }
 });

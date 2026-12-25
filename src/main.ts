@@ -2,10 +2,12 @@ import { readFileSync, statSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { ai } from './ai/command.ts';
 import { OUTPUT_DIR } from './brand.ts';
 import { loadConfig, txtEnding, type Config } from './core/config.ts';
 import { parseFlow } from './core/flow.ts';
 import { runSteps } from './core/run.ts';
+import { secretsIn, secretsNamedIn } from './core/secrets.ts';
 import { closest } from './core/similar.ts';
 import type { Driver, Platform } from './core/types.ts';
 import { doctor } from './doctor.ts';
@@ -13,17 +15,20 @@ import { ANDROID, AndroidDriver } from './drivers/android.ts';
 import { WebDriver } from './drivers/web.ts';
 import { say, setLanguage } from './i18n/index.ts';
 import { takeFlows, type CodeFlow } from './index.ts';
+import { look } from './look/command.ts';
 import { openModules } from './modules.ts';
+import type { Ran, Run } from './report/data.ts';
+import { saveJunit, saveReport } from './report/save.ts';
 
 /** The copy installed from npm does not have Android yet. */
 const PLATFORMS: Platform[] = ANDROID ? ['web', 'android'] : ['web'];
 
 async function main(): Promise<number> {
-  const options = { platform: { type: 'string' }, headed: { type: 'boolean' }, device: { type: 'string' }, timeout: { type: 'string' }, lang: { type: 'string' }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' } } as const;
+  const options = { platform: { type: 'string' }, headed: { type: 'boolean' }, device: { type: 'string' }, timeout: { type: 'string' }, junit: { type: 'string' }, lang: { type: 'string' }, flow: { type: 'string' }, steps: { type: 'string' }, find: { type: 'string' }, all: { type: 'boolean' }, json: { type: 'boolean' }, off: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' } } as const;
   // Decide the language before reporting a wrong option.
   const given = process.argv.slice(2), spot = given.findIndex((a) => /^--lang(=|$)/.test(a));
   if (spot >= 0) setLanguage('option', given[spot]!.split('=')[1] ?? given[spot + 1] ?? '');
-  const m = say().cli, help = m.help(PLATFORMS.join('|'));
+  const m = say().cli, help = `${m.help(PLATFORMS.join('|'))}\n\n${say().report.help}\n\n${say().look.help}\n\n${say().mcp.help}`;
   for (const a of given) {
     const name = a.match(/^--([^=]+)/)?.[1];
     if (!name || name in options) continue;
@@ -32,50 +37,86 @@ async function main(): Promise<number> {
   }
   const { values, positionals } = parseArgs({ allowPositionals: true, options });
   const [command, ...files] = positionals;
-  if (values.version) { console.log((JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version); return 0; }
+  if (values.version) { console.log(version()); return 0; }
   if (values.help || !command) { console.log(help); return command || values.help ? 0 : 2; }
-  const platforms = (values.platform?.split(',') ?? (command === 'doctor' ? PLATFORMS : [])) as Platform[];
-  for (const p of platforms) if (!PLATFORMS.includes(p)) throw new Error(p === 'android' ? m.webOnly : m.badPlatform(PLATFORMS.join(', ')));
-  if (command === 'doctor') return doctor(platforms);
+  const asked = values.platform?.split(',') as Platform[] | undefined;
+  for (const p of asked ?? []) if (!PLATFORMS.includes(p)) throw new Error(p === 'android' ? m.webOnly : m.badPlatform(PLATFORMS.join(', ')));
+  // An option that does nothing may be one that the user counts on, such as --steps to stop before the order is placed.
+  for (const [command_, only] of [['look', ['flow', 'steps', 'find', 'all', 'json']], ['ai', ['off']]] as const) for (const o of only) if (values[o] !== undefined && command !== command_) throw new Error(say().look.onlyWith(o, command_));
+  if (command === 'doctor') return doctor(asked ?? PLATFORMS);
+  if (command === 'look' || command === 'ai') return screens(command, files, asked, await loadConfig(), values);
+  if (command === 'mcp') {
+    const timeoutMs = values.timeout === undefined ? undefined : Number(values.timeout);
+    if (timeoutMs !== undefined && !(timeoutMs >= 100)) throw new Error(m.badTimeout);
+    // The part that talks to AI tools is only loaded for them.
+    return (await import('./mcp/command.ts')).mcp({ version: version(), platforms: asked ?? PLATFORMS, cwd: process.cwd(), timeoutMs, start: (p) => driverFor(p, values) });
+  }
   if (command !== 'test') throw new Error(`${m.unknownCommand(command)}\n\n${help}`);
-  if (!files.length || !platforms.length) throw new Error(`${m.needsFiles}\n\n${help}`);
+  if (!files.length) throw new Error(`${m.needsFiles}\n\n${help}`);
 
   const config = await loadConfig();
-  return run(files, platforms, config, values);
+  return run(files, asked, config, values);
 }
 
-async function run(files: string[], platforms: Platform[], config: Config, values: { timeout?: string; headed?: boolean; device?: string }): Promise<number> {
-  const m = say().cli, timeoutMs = values.timeout ? Number(values.timeout) : config.timeoutMs; // The settings file may have changed the language.
+const version = (): string => (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
+
+async function screens(command: 'look' | 'ai', apps: string[], asked: Platform[] | undefined, config: Config, values: { timeout?: string; headed?: boolean; device?: string; flow?: string; steps?: string; find?: string; all?: boolean; json?: boolean; off?: boolean }): Promise<number> {
+  const m = say(), all = Object.keys(config.apps), { flow, find } = values, steps = values.steps === undefined ? undefined : Number(values.steps), timeoutMs = values.timeout ? Number(values.timeout) : config.timeoutMs;
+  if (!apps.length) throw new Error(m.look.needsApp(command, all.join(', '), all[0]!));
+  if (apps.length > 1) throw new Error(m.look.oneApp(command));
+  if (command === 'ai') return ai(config, apps[0]!, { asked, platforms: PLATFORMS, off: values.off });
+  if (!(timeoutMs >= 100)) throw new Error(m.cli.badTimeout);
+  if (steps !== undefined && flow === undefined) throw new Error(m.look.needsFlow);
+  if (steps !== undefined && !(Number.isInteger(steps) && steps >= 1)) throw new Error(m.look.badSteps);
+  if (find !== undefined && !find.trim()) throw new Error(m.look.emptyFind);
+  return look(config, apps[0]!, { asked, platforms: PLATFORMS, timeoutMs, flow, steps, find, all: values.all, json: values.json, load: (file, part) => load(resolve(file), part), start: (p) => driverFor(p, values) });
+}
+
+const driverFor = (platform: Platform, values: { headed?: boolean; device?: string }): Driver => (platform === 'web' ? new WebDriver({ headed: values.headed }) : new AndroidDriver({ device: values.device }));
+
+async function run(files: string[], asked: Platform[] | undefined, config: Config, values: { timeout?: string; headed?: boolean; device?: string; junit?: string; lang?: string }): Promise<number> {
+  const started = new Date(), m = say().cli, timeoutMs = values.timeout ? Number(values.timeout) : config.timeoutMs; // The settings file may have changed the language.
   if (!(timeoutMs >= 100)) throw new Error(m.badTimeout);
   // Read every file before starting a device, so that broken files are reported first.
-  const flows: CodeFlow[] = [], skipped: string[] = [];
+  const flows: (CodeFlow & { file: string; on: Platform[] })[] = [], skipped: string[] = [], ran: Ran[] = [], broken: Run['skipped'] = [];
   for (const f of files) {
     try {
       const found = await load(resolve(f));
       if (!found.length) throw new Error(m.noTests(f));
-      for (const { name, app: id } of found) {
+      const ready = found.map((flow) => {
+        const { name, app: id } = flow;
         const app = config.apps[id];
         if (!app) throw new Error(m.noApp(name, id, Object.keys(config.apps).join(', '), config.path));
-        for (const p of platforms) if (!app[p]) throw new Error(m.noPlatform(id, p, config.path));
-      }
-      flows.push(...found);
+        // Without --platform, a test runs where its app has settings. If there is more than one such place, the user has to choose.
+        const on = asked ?? PLATFORMS.filter((p) => app[p]);
+        if (!asked && on.length > 1) throw new Error(m.choosePlatform(id, on.join(', '), on[0]!, config.path));
+        for (const p of on.length ? on : PLATFORMS) if (!app[p]) throw new Error(m.noPlatform(id, p, config.path));
+        return { ...flow, file: resolve(f), on };
+      });
+      flows.push(...ready);
     } catch (e) {
       // If one file is broken, still run the others.
       skipped.push(f);
+      broken.push({ file: resolve(f), error: (e as Error).message });
       console.error(`\n${m.notRun(f)}\n  ${(e as Error).message.replace(/\n/g, '\n  ')}`);
     }
   }
 
+  // The first test may already show what only the last one types, so hide all of it from the start.
+  const secrets = [...new Set(flows.flatMap((f) => [...f.steps.flatMap((s) => s.secret ?? []), ...secretsIn(config.apps[f.app]!.web?.url), ...(f.steps.some((s) => s.code) ? secretsNamedIn(f.file) : [])]))];
   let failed = 0, blocked = 0, noted = 0;
-  for (const platform of flows.length ? platforms : []) {
-    const driver: Driver = platform === 'web' ? new WebDriver({ headed: values.headed }) : new AndroidDriver({ device: values.device });
+  for (const platform of PLATFORMS) {
+    const here = flows.filter((f) => f.on.includes(platform));
+    if (!here.length) continue;
+    const driver = driverFor(platform, values);
     try {
-      for (const f of flows) {
+      for (const f of here) {
         console.log(`\n[${platform}] ${f.name}`);
         const r = await runSteps(f.name, f.steps, config.apps[f.app]!, driver, {
-          timeoutMs, outDir: resolve(config.root, OUTPUT_DIR),
-          onStep: (s) => console.log(`  ${s.error === undefined ? m.passed : m.failed}  ${s.title} (${s.ms}ms)${s.error === undefined ? '' : `\n\n${[s.error, ...(s.file && s.line ? [m.stepAt(`${relative(process.cwd(), s.file)}:${s.line}`)] : [])].join('\n').replace(/^/gm, '    ')}\n`}`),
+          timeoutMs, outDir: resolve(config.root, OUTPUT_DIR), secrets,
+          onStep: (s) => console.log(`  ${s.error === undefined ? m.passed : m.failed}  ${s.title} (${s.ms}ms)${(s.closed ?? []).map((c) => `\n        ${c}`).join('')}${s.error === undefined ? '' : `\n\n${[s.error, ...(s.file && s.line ? [m.stepAt(`${relative(process.cwd(), s.file)}:${s.line}`)] : [])].join('\n').replace(/^/gm, '    ')}\n`}`),
         });
+        ran.push({ name: f.name, file: f.file, app: f.app, address: platform === 'web' ? config.apps[f.app]!.web?.url : config.apps[f.app]!.android?.package, platform, steps: f.steps, result: r });
         for (const f of r.flaws) console.log(`\n  ${m.failed}  ${f.replace(/\n/g, '\n        ')}\n`);
         for (const n of r.notes) console.log(`  ${m.note}  ${n}`);
         if (r.againMs >= 1_000) console.log(`  ${m.info}  ${m.again((r.againMs / 1000).toFixed(1))}`);
@@ -90,18 +131,29 @@ async function run(files: string[], platforms: Platform[], config: Config, value
       }
     } finally { await driver.close(); }
   }
-  const total = flows.length * platforms.length + skipped.length, passed = total - failed - blocked - skipped.length;
+  const total = flows.reduce((n, f) => n + f.on.length, 0) + skipped.length, passed = total - failed - blocked - skipped.length;
   console.log(`\n${m.summary({ total, passed, noted, failed, blocked, skipped })}`);
+  const options = [...(asked ? ['--platform', asked.join(',')] : []), ...(['timeout', 'device', 'lang'] as const).flatMap((k) => (values[k] === undefined ? [] : [`--${k}`, values[k]])), ...(values.headed ? ['--headed'] : [])];
+  await save({ started, ms: Date.now() - started.getTime(), version: version(), ran, skipped: broken, cwd: process.cwd(), root: config.root, options }, values.junit);
   return failed ? 1 : blocked || skipped.length ? 2 : 0;
 }
 
-async function load(file: string): Promise<CodeFlow[]> {
+/** Saves the results as files. The tests have run by now, so nothing that goes wrong here changes how they ended. */
+async function save(all: Run, junit: string | undefined): Promise<void> {
+  const m = say().report, why = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0]!, near = (path: string) => relative(process.cwd(), path);
+  try { console.log(m.saved(near(await saveReport(all)))); } catch (e) { console.error(m.notSaved(why(e))); }
+  if (junit !== undefined) try { await saveJunit(all, resolve(junit)); console.log(m.savedJunit(near(resolve(junit)))); } catch (e) { console.error(m.notSavedJunit(junit, why(e))); }
+}
+
+/** part: takes the steps to do out of a test file. Such a file may be one that others use, without an app of its own. */
+async function load(file: string, part?: (source: string) => string): Promise<CodeFlow[]> {
   const read = (path: string) => ({ file: path, source: readFileSync(path, 'utf8') });
   const kind = statSync(file, { throwIfNoEntry: false });
   if (!kind) throw new Error([say().cli.noFile(file), ...txtEnding(file)].join('\n  '));
   if (kind.isDirectory()) throw new Error(say().cli.folder(file));
   if (/\.[mc]?[jt]s$/.test(file)) { openModules(); await import(pathToFileURL(file).href); return takeFlows(); }
-  return [parseFlow(read(file).source, { file, env: process.env, include: (p, from) => read(resolve(dirname(from), p)) })];
+  const { source } = read(file);
+  return [parseFlow(part ? part(source) : source, { file, env: process.env, include: (p, from) => read(resolve(dirname(from), p)) }, part && ['look'])];
 }
 
 main().then((code) => { process.exitCode = code; }, (e: Error) => { console.error(e.message); process.exitCode = 2; });

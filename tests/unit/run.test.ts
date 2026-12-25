@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { App } from '../../src/core/engine.ts';
 import { EnvironmentError } from '../../src/core/errors.ts';
+import { parseFlow } from '../../src/core/flow.ts';
 import { runSteps } from '../../src/core/run.ts';
-import type { DeviceEvent } from '../../src/core/types.ts';
+import type { DeviceEvent, Driver } from '../../src/core/types.ts';
 import { FakeDriver, node } from './fake.ts';
 
 let outDir = '';
@@ -60,4 +61,60 @@ test('When only part of the text went in, the typing step is marked as failed, n
   assert.deepEqual(await go(type, seen, tap), ['failed', '단계 1 실패', '단계 2 통과']);
   assert.deepEqual(await go(seen, type), ['failed', '단계 1 통과', '단계 2 실패']);
   assert.deepEqual(await go(type, seen, value('가나다'), tap), ['passed', '단계 1 통과', '단계 2 통과', '단계 3 통과', '단계 4 통과']);
+});
+
+test('A secret is hidden even if the test stops before it is typed', async () => {
+  const { steps } = parseFlow(`name: 시험\napp: shop\nsteps:\n  - tap: 없는 버튼\n  - type: { into: 비밀번호, env: PW }\n  - type: { into: 확인, text: 파란 우산, secret: true }\n  - expect: { notVisible: hunter22 }`, { file: 'a.yaml', env: { PW: 'hunter22' }, include: () => { throw new Error(); } });
+  const r = await runSteps('시험', steps, {}, new FakeDriver([node({ name: '저장' })]), { timeoutMs: 30, outDir });
+  assert.equal(r.status, 'failed');
+  assert.doesNotMatch(r.redact(`${steps.at(-1)!.title} 파란 우산`), /hunter22|파란 우산/);
+});
+
+/** A driver whose app reports the given events while the second step runs. */
+const reporting = (opened: boolean | undefined, ...events: Partial<DeviceEvent>[]) => {
+  const d = new FakeDriver([node({ testId: 'ok' })]), log: DeviceEvent[] = [];
+  d.events = () => log as never[];
+  if (opened !== undefined) (d as Driver).opened = () => opened;
+  return { d, tell: async () => { log.push(...events.map((e): DeviceEvent => ({ at: Date.now(), source: 'network', level: 'error', message: 'x', ...e }))); } };
+};
+const missing = (a: App) => a.expect({ visible: { id: 'none' } });
+
+test('A server that says that it is not there is not a failure of the app, as long as the app has never opened', async () => {
+  for (const status of [502, 503, 504]) {
+    const { d, tell } = reporting(false, { status, page: true, message: `GET http://a/: HTTP ${status}` }), r = await run(d, tell, missing);
+    assert.equal(r.status, 'blocked', String(status));
+    assert.deepEqual(r.steps[1]!.stop, { why: 'server', status });
+    assert.match(r.steps[1]!.error!, new RegExp(`HTTP ${status}`));
+  }
+});
+
+test('It stays a failure if the app had opened, if the page itself has an error, or if only a request for data was answered that way', async () => {
+  for (const [opened, event] of [[true, { status: 503, page: true }], [undefined, { status: 503, page: true }], [false, { status: 500, page: true }], [false, { status: 404, page: true }], [false, { status: 503 }]] as const) {
+    const { d, tell } = reporting(opened, event), r = await run(d, tell, missing);
+    assert.equal(r.status, 'failed', JSON.stringify([opened, event]));
+    assert.equal(r.steps[1]!.stop!.why, 'app');
+  }
+});
+
+test('A request that the server turned down is told apart from an error of the app', async () => {
+  const { d, tell } = reporting(true, ...[400, 401, 403, 409, 422, 404, 500].map((status) => ({ status, message: String(status) }))), r = await run(d, tell, (a) => a.expect({ visible: { id: 'ok' } }));
+  assert.equal(r.status, 'passed');
+  assert.deepEqual(r.refused.map((e) => e.message), ['400', '401', '403', '409', '422']);
+  assert.deepEqual(r.events.map((e) => e.message), ['404', '500']);
+});
+
+test('Knows which events and dialogs came after the last action', async () => {
+  const d = new FakeDriver([node({ testId: 'ok' })]), log: DeviceEvent[] = [], say = (dialog: string) => log.push({ at: 0, source: 'app', level: 'info', message: `dialog ${dialog}`, dialog });
+  d.events = () => log as never[];
+  const r = await run(d, async () => { say('first'); }, (a) => a.tap({ id: 'ok' }), async () => { say('second'); }, missing);
+  assert.deepEqual(r.dialogs.map((e) => [e.dialog, e.late]), [['first', false], ['second', true]]);
+});
+
+test('Hides the secrets that only a later test types, and tells what the app was opened with', async () => {
+  const d = new FakeDriver([node({ testId: 'ok', text: 'hunter2 again' })]);
+  const r = await runSteps('one', [{ title: 'Open', run: (a) => a.open({ params: { item: '42', key: 'hunter2' } }) }, { title: 'Check hunter2', run: (a) => a.expect({ visible: { id: 'ok' }, text: 'other' }) }], { web: { url: 'http://localhost/' } }, d, { timeoutMs: 50, outDir, secrets: ['hunter2'] });
+  assert.equal(r.status, 'failed');
+  assert.ok(!JSON.stringify(r).includes('hunter2'), JSON.stringify(r));
+  assert.equal(r.params!.item, '42');
+  assert.match(r.screen!.nodes[0]!.text!, /again/);
 });

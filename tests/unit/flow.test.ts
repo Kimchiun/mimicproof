@@ -23,6 +23,15 @@ test('Uses text that looks like a number exactly as it is written in the file', 
   assert.deepEqual(titles('  - expect: { visible: 1.10 }\n'), ['검증: 1.10 보임']);
 });
 
+test('Reads a choice from a list, also under a heading', async () => {
+  const chosen: unknown[] = [], app = { choose: async (...all: unknown[]) => { chosen.push(all); } } as unknown as App, { steps } = parse('  - choose: { from: 배송, option: 2 }\n  - choose: { from: { id: menu }, under: 음료, option: 기타 }\n');
+  for (const s of steps) await s.run(app);
+  assert.deepEqual(chosen, [[{ field: '배송' }, '2', { under: undefined }], [{ id: 'menu' }, '기타', { under: '음료' }]]);
+  assert.deepEqual(steps.map((s) => s.title), ['고르기: 배송에서 2', '고르기: menu에서 음료 > 기타']);
+  assert.throws(() => parse('  - choose: { from: 배송 }\n'), /t\.yaml:4.*from과 option/);
+  assert.throws(() => parse('  - select: 퀵\n'), /choose/);
+});
+
 test('A value read from an environment variable does not appear in the title', () => {
   const [t] = titles('  - type: { into: { id: pw }, env: PW }\n', { PW: 'top-secret' });
   assert.ok(!t!.includes('top-secret'));
@@ -30,7 +39,7 @@ test('A value read from an environment variable does not appear in the title', (
 
 for (const [why, steps, message] of [
   ['Unknown command', '  - click: { id: a }\n', /t\.yaml:4.*click/], ['Unknown key', '  - tap: { ids: a }\n', /t\.yaml:4.*ids/],
-  ['Unknown role', '  - tap: { role: knob }\n', /knob/], ['Empty condition', '  - tap: {}\n', /조건이 없습니다/], ['Empty value', '  - tap:\n', /t\.yaml:4.*tap/],
+  ['Unknown role', '  - tap: { role: knob }\n', /knob/], ['Empty condition', '  - tap: {}\n', /조건이 없습니다/], ['Empty text', '  - expect: { notVisible: "" }\n', /t\.yaml:4.*비어 있습니다/], ['Empty text next to an id', '  - expect: { notVisible: { id: full, text: "" } }\n', /t\.yaml:4.*비어 있습니다/], ['Empty value', '  - tap:\n', /t\.yaml:4.*tap/],
   ['Value cut off at a comma', '  - expect: { visible: a, text: 4,500원 }\n', /t\.yaml:4.*text: "4,500원"/], ['Value with several commas', '  - expect: { visible: Fast, free delivery, today, count: 1 }\n', /visible: "Fast, free delivery, today"$/],
   ['Missing environment variable', '  - type: { into: a, env: NOPE }\n', /NOPE/], ['Files that use each other', '  - use: loop.yaml\n', /서로를 불러오는/], ['params written as text', '  - open: { params: "bug=x" }\n', /t\.yaml:4.*params/], ['Waiting', '  - wait: 3\n', /알아서/], ['Command without a space', '  - tap:{ id: a }\n', /띄어쓰기/], ['Tab character', '\t- open\n', /탭/], ['Typo', '  - tab: a\n', /tap을\(를\) 쓰려던/], ['Wrong count', '  - expect: { visible: a, count: -1 }\n', /정수/],
   ['Unknown command without a value', '  - bakc\n', /"bakc" 명령은 없습니다/], ['Key name used as a command', '  - back\n', /press: back/], ['Command without a value', '  - tap\n', /"tap" 뒤에/], ['Command without a space or a value', '  - tap:로그인\n', /띄어쓰기/],
@@ -39,6 +48,11 @@ for (const [why, steps, message] of [
 
 test('The command it suggests for setting a secret does not change a password that contains $', () => {
   for (const env of [{}, { PW: '' }]) assert.throws(() => parse('  - type: { into: a, env: PW }\n', env as Record<string, string>), (e) => e instanceof FlowError && e.message.includes("$env:PW = '값'") && e.message.includes("export PW='값'"));
+});
+
+test('Keeps what a step types for the report: the text, or only the name of the environment variable', () => {
+  const { steps } = parse('  - type: { into: 이름, text: 민들레 }\n  - type: { into: 비밀번호, env: PW }\n  - tap: 저장\n', { PW: 'top-secret' });
+  assert.deepEqual(steps.map((s) => [s.typed, s.secret]), [[{ text: '민들레' }, undefined], [{ env: 'PW' }, 'top-secret'], [undefined, undefined]]);
 });
 
 test('Reports an empty secret before running anything', () => {
@@ -64,4 +78,13 @@ test('Does not pick a device when there are several, and values passed to the sh
   assert.throws(() => pickDevice([on('a'), on('b')]), /여러 대/);
   assert.throws(() => pickDevice([on('a', 'offline')]), /offline/);
   assert.equal(quote(`a'; rm -rf $HOME`), `'a'\\''; rm -rf $HOME'`);
+});
+
+test('A row says where to look, but not what for', async () => {
+  const did: unknown[] = [], note = async (s: unknown) => { did.push(s); }, app = { tap: note, expect: note } as unknown as App, { steps } = parse('  - tap: { text: 삭제, row: 사과 }\n  - expect: { notVisible: { role: button, name: 삭제, row: 7 } }\n');
+  for (const s of steps) await s.run(app);
+  assert.deepEqual(did[0], { text: '삭제', row: '사과' });
+  assert.deepEqual((did[1] as { notVisible: unknown }).notVisible, { role: 'button', name: '삭제', row: '7' });
+  assert.deepEqual(steps.map((s) => s.title), ['탭: 삭제 (사과)', '검증: button 삭제 (7) 안 보임']);
+  assert.throws(() => parse('  - tap: { row: 사과 }\n'), /t\.yaml:4.*row는 어느 줄/);
 });

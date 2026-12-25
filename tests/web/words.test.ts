@@ -29,7 +29,6 @@ for (const [what, js] of [
   ['right after the tap', "alert('저장하지 못했습니다')"],
   ['later', "setTimeout(()=>alert('저장하지 못했습니다'),300)"],
   ['one of several lines', "alert('알림\\n저장하지 못했습니다\\n다시 해 주세요')"],
-  ['a confirm box', "confirm('저장하지 못했습니다')"],
 ] as const) test(`An error in an alert also counts as shown: ${what}`, async () => {
   const app = await web.show(`<h1>설정</h1><button onclick="${js}">저장</button><button>취소</button>`, 900);
   await app.tap({ text: '저장' });
@@ -59,6 +58,22 @@ for (const [how, html] of [
   await failsWith(app.expect({ visible: { text: '삭제' } }), 'visible', /role: button, name: 삭제/);
   await app.expect({ visible: { role: 'button', name: '삭제' } });
   await app.tap({ role: 'button', name: '삭제' });
+});
+
+for (const [how, html] of [
+  ['aria-label', `<button aria-label="삭제">${TRASH}</button>`], ['the title of an SVG picture', '<button><svg width="20" height="20"><title>삭제</title><circle cx="10" cy="10" r="9"/></svg></button>'], ['the alt of a picture', '<button><img alt="삭제" width="20" height="20" src="/white.gif"></button>'],
+] as const) test(`Tapping a picture button by its text shows the line to write instead: ${how}`, async () => {
+  const app = await web.show(`${html}<button>삭제한 항목 보기</button>`, 300);
+  await failsWith(app.tap({ text: '삭제' }), 'exists', /tap: \{ role: button, name: 삭제 \}/);
+  await app.tap({ role: 'button', name: '삭제' });
+  // Nothing has that name, so there is nothing to suggest.
+  const e = await app.tap({ text: '저장' }).catch((e: Error) => e);
+  assert.doesNotMatch(String(e), /role: button, name:/);
+});
+
+test('A name with marks is quoted in the line to write instead', async () => {
+  const app = await web.show(`<button aria-label="Delete: all">${TRASH}</button>`, 300);
+  await failsWith(app.tap({ text: 'Delete: all' }), 'exists', /name: "Delete: all" \}/);
 });
 
 for (const [how, html] of [
@@ -169,15 +184,35 @@ test('Text in an alert is compared the same way as text on the screen', async ()
   }
 });
 
-test('Says so when it cannot handle an element yet', async () => {
+test('Says what to write for an element that tapping and typing do nothing for, or that it cannot handle it yet', async () => {
   const app = await web.show('<select aria-label="지역"><option>부산</option><option selected>서울</option></select><label>사진 <input type="file"></label>', 250);
-  await failsWith(app.tap({ text: '부산' }), 'visible', /선택 상자에서 고르는 것은 아직 지원하지 않음/);
-  await failsWith(app.type({ role: 'combobox', name: '지역' }, '부산'), 'editable', /선택 상자에서 고르는 것은 아직 지원하지 않음/);
+  await failsWith(app.tap({ text: '부산' }), 'visible', /- choose: \{ from: 지역, option: 부산 \}/);
+  await failsWith(app.type({ role: 'combobox', name: '지역' }, '부산'), 'editable', /- choose: \{ from: 지역, option: \.\.\. \}/);
   await failsWith(app.type({ role: 'textbox', name: '사진' }, 'a.png'), 'editable', /파일 올리기는 아직 지원하지 않음/);
 });
 
-test('When Cancel was pressed in a confirm box, says that the action did not happen', async () => {
-  const app = await web.show(`<p>사과</p><button onclick="if(confirm('지울까요?'))S.hit=1">삭제</button>`, 500), from = web.driver.events().length;
-  await app.tap({ text: '삭제' });
-  assert.match(web.driver.events().slice(from).map((e) => e.message).join(), /confirm 창이 떴습니다: "지울까요\?"\. 취소를 눌렀으므로 앱은 그 일을 하지 않았습니다/);
+// The title inside an SVG picture is its name for screen readers and a tooltip. It is not drawn on the screen.
+const pic = (title: string, attrs = 'role="img"') => `<svg width="20" height="20" ${attrs}><title>${title}</title><desc>${title} 그림</desc><circle cx="10" cy="10" r="9"/></svg>`;
+for (const [what, html, check] of [
+  ['the text next to it is found by itself', `<p>${pic('저장됨')} 주문 5</p>`, { visible: { text: '주문 5' } }],
+  ['also without a role', `<p>${pic('저장됨', '')} 주문 5</p>`, { visible: { text: '주문 5' } }],
+  ['the title is not on the screen', `<p>${pic('저장됨')} 주문 5</p>`, { notVisible: { text: '저장됨' } }],
+  ['a button with a picture and text', `<button>${pic('카드')} 결제</button>`, { visible: { text: '결제' } }],
+  ['a link with a picture and text', `<a href="#">${pic('집')}홈</a>`, { visible: { text: '홈' } }],
+  ['the name of a button with only a picture', `<button>${pic('삭제')}</button>`, { visible: { role: 'button', name: '삭제' } }],
+  ['the name of a button with both', `<button>${pic('카드')} 결제</button>`, { visible: { role: 'button', name: '카드 결제' } }],
+  ['a picture hidden from screen readers gives no name', `<button>${pic('카드', 'aria-hidden="true"')} 결제</button>`, { visible: { role: 'button', name: '결제' } }],
+  ['the picture itself, by role and name', `<p>${pic('저장됨')}</p>`, { visible: { role: 'image', name: '저장됨' } }],
+  ['text drawn in the picture is still text', '<svg width="200" height="40"><title>매출</title><text x="10" y="20">1월 매출<title>자세한 설명</title></text></svg>', { visible: { text: '1월 매출' } }],
+  ['the tooltip of one bar in a chart is not text', '<svg width="200" height="40"><rect width="30" height="30"><title>300만 원</title></rect></svg><p>매출</p>', { notVisible: { text: '300만 원' } }],
+  ['data about the file is not text', '<svg width="20" height="20"><metadata>만든 사람</metadata><circle cx="10" cy="10" r="9"/></svg><p>끝</p>', { notVisible: { text: '만든 사람' } }],
+] as const) test(`The title of an SVG picture: ${what}`, async () => {
+  const app = await web.show(html, 300);
+  await app.expect(check);
+});
+
+test('A check for the title of an SVG picture as visible text fails and says that it is the name of a picture', async () => {
+  const app = await web.show(`<p>${pic('저장됨')} 주문 5</p>`, 300);
+  await failsWith(app.expect({ visible: { text: '저장됨' } }), 'visible', /image/);
+  await failsWith((await web.show(`<button>${pic('삭제')}</button>`, 300)).expect({ visible: { text: '삭제' } }), 'visible', /삭제/);
 });

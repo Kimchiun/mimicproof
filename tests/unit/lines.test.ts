@@ -92,6 +92,15 @@ test('A line that only contains the words counts as a message only when somethin
   // It is still there when we come back after ordering.
   assert.ok(!after([see(lump), see('사과 \u00021개'), see(lump)], lump));
   assert.ok(!after([see(lump), see(notice)], notice));
+  // The menu of the app is on both screens, so most of the lines have stayed.
+  const page = (...lines: string[]) => see('Shop', 'Home', 'Offers', ...lines), thanks = page('주문 완료', '사과 \u00021개');
+  assert.ok(!after([page('장바구니', lump, '배'), thanks, page('장바구니', lump, '배')], lump));
+  // The cart is empty now. The line is an offer that was there before, or one that only an empty cart has.
+  const offer = '사과 잼 할인';
+  assert.ok(after([page('장바구니', lump, offer), thanks, page('장바구니', offer)], offer));
+  assert.ok(after([page('상품', offer, '배 잼 할인'), page('장바구니', '사과 \u0001빼기\u0004'), page('장바구니', offer)], offer));
+  // It was removed on the page in between, before we came back.
+  assert.ok(after([page('최근 본 상품', lump), page('장바구니', '사과 \u0001빼기\u0004'), page('장바구니'), page('최근 본 상품', lump)], lump));
 });
 
 test('Reads a window that covers other lines', () => {

@@ -6,20 +6,37 @@ Check [what does not work yet](../../README.md#what-works-today-and-what-does-no
 
 ## How to say which element you mean
 
-Try these from top to bottom, and stop at the first one that works.
+**Let `look` tell you.** It lists what is on the screen, from top to bottom, with a line for each element that you can copy into your test:
+
+```sh
+npx mimicproof look my-site
+```
+
+Each line was tried on that screen and finds only that element. If an element has no line, the list says why, such as `more than one has this name, so a test cannot tell which one`.
+
+- **For a later page**, such as the one after logging in, put the steps that lead there into a test file and add `--flow login.yaml`. If the steps cannot go on, you see the screen where they stopped. To do only the first five steps of a longer file, add `--steps 5`.
+- **The steps really happen in your app**, every time you run this. If they place an order, there is one more order each time.
+- **If the list is long**, add `--find pay` to see only what has "pay" in it. Without it, the list ends after 100 elements. `--all` shows the rest.
+- **Leave out what changes from day to day**, such as a date or the number of an order. The line for it is right today, but not tomorrow.
+- `look` does not show what is typed into a field, only that it is `already filled in`.
+
+**If you write the line yourself**, try these from top to bottom, and stop at the first one that works.
 
 | Way | Example | When |
 |---|---|---|
 | The text on the screen | `tap: Log in` | Most of the time. Write the whole text, with the same capital letters |
-| The label of a field | `type: { into: Email, text: a@example.com }` | Typing. If a field has no label, the grey hint inside it works too |
+| The label of a field | `type: { into: Email, text: a@example.com }` | Typing, and [choosing from a list](#choosing-from-a-list). If a field has no label, the grey hint inside it works too |
 | The kind and the name | `tap: { role: button, name: Log in }` | The page title and the button say the same thing, or the button is only a picture |
+| A text in the same row | `tap: { text: Delete, row: Apple }` | [Every row has the same button](#several-buttons-with-the-same-name) |
 | The ID | `tap: { id: cancel-1002 }` | Nothing else can tell it apart, or its text keeps changing |
 
-`role` can be `button`, `link`, `textbox`, `checkbox`, `radio`, `switch`, `combobox`, `tab`, `heading`, `image`, `list`, `listitem` or `text`.
+`role` can be `button`, `link`, `textbox`, `checkbox`, `radio`, `switch`, `combobox`, `tab`, `menuitem`, `option`, `heading`, `image`, `list`, `listitem` or `text`.
 
-**What looks like a button may be a link.** `role: button` does not find a link, so a check can say `Expected 2 elements, got 0` while you see two of them on the screen. The next line then says `another role: link 2`. Write `role: link` instead. If you are not sure which it is, leave the role out, or look it up as below.
+**What looks like a button may be a link.** `role: button` does not find a link, so a check can say `Expected 2 elements, got 0` while you see two of them on the screen. The next line then says `another role: link 2`. Write `role: link` instead. If you are not sure which it is, leave the role out. `look` also says which it is, after the `#`.
 
-**To find the kind, the ID and the hidden name**, right-click the element in Chrome and choose Inspect. Look at the marked line:
+**Capital letters count.** `tap: place order` does not find "Place Order". Some pages only make their text look like capital letters. If the app has "Place Order" and the screen shows "PLACE ORDER", both `tap: Place Order` and `tap: PLACE ORDER` work. This is the same for `visible`, `notVisible` and `name`.
+
+**If `look` has no line for an element**, you can look it up in Chrome. Right-click the element and choose Inspect. The marked line shows the kind, the ID and the hidden name:
 
 | In the line | What it means |
 |---|---|
@@ -40,35 +57,78 @@ steps:
   - expect: { visible: "Fast, free delivery" }
 ```
 
+## Choosing from a list
+
+For a select box, such as a country or a size, write the label next to the box and the option, both as you see them:
+
+```yaml
+  - choose: { from: Shipping, option: Express }
+  - expect: { visible: { role: combobox, name: Shipping }, value: Express }
+```
+
+The second line checks that the box really shows "Express" now. Some apps put another option in its place, for example when the one you chose is not available. Without this check, the test then passes with a note.
+
+- **If the list does not have the option**, the test fails and shows what is in the list. If the option is there but cannot be chosen now, such as a size that is sold out, it says so.
+- **If the list has headings, and the option is under more than one of them**, add the heading: `choose: { from: Category, under: Drinks, option: Other }`.
+- **Some apps draw the list themselves.** Then tap the box, and tap the option in the next step. If the app marks its box as a list, the result shows both lines. If it does not, the result only says that the box `was not on the screen`, although you can see it. This is what the two steps look like:
+
+  ```yaml
+    - tap: Choose a size
+    - tap: Large
+  ```
+
+- **If a test from an older version has the value behind the option**, such as `value: exp`, change it to the words you see: `value: Express`.
+
 ## Several buttons with the same name
 
-A list of orders often has a View button on every row. `tap: View` then fails and lists them all, because MimicProof does not guess:
+A list of orders often has View on every row. **Say which row you mean, by a text that is in it:**
+
+```yaml
+  - tap: { text: View, row: "Order #1002" }
+```
+
+With only `tap: View`, the test fails, because MimicProof does not guess. The result then shows the line for the first row, and you only have to change the text in it:
 
 ```text
 Tap text="View": more than one element matches. 3 candidates:
-    - button name="View" (112,153 45x21)
-    - button name="View" (112,178 45x21)
-    - button name="View order 1003" (112,203 45x21)
+    - link name="View" (402,110 34x17)
+    - link name="View" (402,138 34x17)
+    - link name="View" (402,166 34x17)
+  To say which one, add a text from its row: { text: View, row: "Order #1001" }
 ```
 
-**Read this list first.** Each line shows the kind, the ID if there is one, and the name. Here the third button has a name of its own, so you can tap it. The first two are the same in every way, so you cannot choose between them yet.
+This works in tables, in lists and for cards next to each other. `look` shows such lines, too.
 
-| Works | Does not work yet |
+| What you want | How to write it |
 |---|---|
-| The button has its own ID: `tap: { id: cancel-1002 }` | "The second View" |
-| The button has its own hidden name: `tap: { role: button, name: View order 1003 }` | "The View next to Order 1002" |
-| Counting them: `expect: { visible: { role: button, name: View }, count: 3 }` | |
+| Tap a button that is only a picture | `tap: { role: button, name: Delete, row: Apple }` |
+| Tick a checkbox next to a text, as in a to-do list | `tap: { role: checkbox, row: Milk }` |
+| Check that it is ticked | `expect: { visible: { role: checkbox, row: Milk }, checked: true }` |
+| Check something in the row | `expect: { visible: { text: Canceled, row: Apple } }` |
+| Type into a field in the row | `type: { into: { name: Quantity, row: Apple }, text: "5" }` |
+| Check a field in the row | `expect: { visible: { role: textbox, name: Quantity, row: Apple }, value: "5" }` |
+| Choose from a select box in the row | `choose: { from: { name: Size, row: Apple }, option: Large }` |
+| Count the buttons on all rows | `expect: { visible: { role: button, name: View }, count: 3 }`, or `role: link` if they are links |
 
-If yours are links, write `role: link` in these examples.
+- **Use a text that only this row has**, such as the number of the order. If two rows have "Apple" in them, the test fails and says so.
+- **Write the whole text**, as everywhere else. If the row says "Apple $3.00" in one piece, `row: Apple` fails, and the result shows you the longer text.
+- **If the row does not have what you look for, the test fails.** It does not take the button of another row.
+- **If the row has a smaller list in it, use a text next to the button.** An order may list its items and have one Delete button for all of them. On some pages, `row: Apple` then fails. On others, it taps that button, and the whole order is deleted. Write `row: "Order #1002"` instead.
+- **Some product cards have the name in a small list, too**, such as "Apple" and "Large" below each other. `row: Apple` can fail there. If the card has a title, use that after `row:`. If it has none, the button needs [an ID](#when-row-does-not-work).
+- **With `notVisible`, also check what the row should say now.** `expect: { notVisible: { text: Waiting, row: Apple } }` also passes if the whole row is gone. If you mistyped "Apple", it passes too, but with a note. Put `expect: { visible: { text: Done, row: Apple } }` before it. If the row has no new text to check, use `expect: { visible: Apple }`.
+- **If the row itself should be gone**, write `expect: { notVisible: Apple }`, and check something that should still be there, such as `expect: { visible: Banana }`.
+- You cannot say "the second View" yet.
 
-**If the lines are all the same, stop here and ask a developer** for one of these. No other way of writing the step will help. Both are small changes, and they work for links too:
+### When `row` does not work
+
+On some pages, MimicProof cannot tell where a row begins and ends. The test then fails with `The page does not show where the row with "Apple" begins and ends`. And if two rows have the same words in them, no text tells them apart. Then the button needs its own ID or name. **Ask a developer for one of these.** Both are small changes, and they work for links too:
 
 ```html
 <button data-testid="view-1002">View</button>
 <button aria-label="View order 1002">View</button>
 ```
 
-The second one also helps people who use a screen reader.
+For the first one, write `tap: { id: view-1002 }`. For the second, write `tap: { role: button, name: View order 1002 }`. The second one also helps people who use a screen reader.
 
 ## Text that changes every time
 
@@ -80,22 +140,75 @@ You cannot write "any number here" yet, so `visible: "Order #1042 is complete"` 
 
 This passes whatever the number is, so it does not tell you that the number is right.
 
-## Windows that only appear sometimes
+## If an AI tool writes your tests
 
-A test cannot say "close it if it appears" yet.
+An AI tool can write a test with you, step by step in the open app, or use `look` in a terminal. It sees nothing of your app that way until you allow it. The output of `test` and the reports have no such limit yet. [Writing tests with an AI tool](ai-tool.md) shows how to connect it, what it sees, and how to check the test it wrote.
 
-- **It appears on every fresh visit**, like most cookie and newsletter windows: start with `open: { reset: true }`, so that it always appears, and close it in the next step.
-- **It appears at random**: ask a developer to turn it off on the test server.
+## Questions and messages in a window
+
+Some apps ask "Delete this order?" in a window, or show "Saved" in one. There are two kinds:
+
+- **A window of the browser.** It is at the top, with the address of the site in it, and nothing on the page works until you close it. Use `dialog`.
+- **A window that the app draws on its own page.** Tap its button, like any other: `tap: OK`.
+
+If you use the wrong one, the test fails and the result tells you which one it is.
 
 ```yaml
-name: A visitor adds an item
+name: A customer deletes an order
 app: my-site
 steps:
   - open: { reset: true }
-  - tap: No thanks
-  - tap: Add
-  - expect: { visible: Added }
+  - tap: Delete
+  - dialog: { text: Delete this order?, answer: accept }
+  - expect: { visible: The order was deleted }
 ```
+
+| What you want | How to write it |
+|---|---|
+| Press OK | `dialog: { text: Delete this order?, answer: accept }` |
+| Press Cancel | `dialog: { text: Delete this order?, answer: dismiss }` |
+| Press OK, whatever the question is | `dialog: accept` |
+| Check a message that only has an OK button | `dialog: { text: Saved }` |
+
+- **If the app asks and no step answers, the test fails**, and the result shows the line to add. **Older versions always pressed Cancel.** If you have a test from then, add the line, also if you want Cancel.
+- **Write the question, too, not only `dialog: accept`.** If "Delete this order?" turns into "Delete all orders?" one day, `dialog: accept` still presses OK, and the test passes. With the text, it fails.
+- **Write all of the text in the window.** If it has several lines, write them one after the other: `Delete the file? This cannot be undone.` If the window says something else, the test fails, and MimicProof does not press OK.
+- **If two windows come up one after the other**, such as a message and then a question, write two `dialog` steps.
+- **A message that no step checks** is closed, and the test gets a note: `A dialog (alert) appeared: "Saved"`.
+- **You cannot type into such a window yet.** If it has a field, `accept` takes what is already in the field.
+
+## Windows that only appear sometimes
+
+A newsletter or cookie window may cover the page in one run and stay away in the next. List such windows in `mimicproof.config.yaml`, under the name of the app. For each one, write a text in the window and the button that closes it:
+
+```yaml
+apps:
+  my-site:
+    web:
+      url: http://localhost:3000/
+    popups:
+      - { visible: Special offer, tap: Close }
+      - { visible: We use cookies, tap: Accept }
+```
+
+This counts for every test of this app, so the tests need no step for it. When such a window is in the way, MimicProof taps the button in that window, goes on, and adds a line to the result: `Closed the window "Special offer"`. If the window does not come up, or is not in the way, nothing happens.
+
+- **Write the whole text**, as in a test. `Special offer` does not find "Special offer: 20% off".
+- **If a test has failed because of the window, copy the line from its report.** It is under **It only comes up sometimes**. It also works if the button is only an × or a picture, as in `tap: "×"` or `tap: { role: button, name: Close }`.
+- **Find out first what the button does.** Close only closes the window, but Accept or OK may change something in the app. The report reminds you of that.
+- **Never list an error message or a question of the app**, such as "Your card was refused". It would be closed, too, and the test could pass although something went wrong.
+- **A window inside an iframe** cannot be closed. The result then says `In the way: <iframe>`. Ask a developer to turn it off on the test server.
+
+If a window that you have listed still holds up a test, the result says why:
+
+| The result says | What to do |
+|---|---|
+| Nothing about `popups` | The text is not the same as in the window. Look for a missing word or a capital letter |
+| `no button in that window shows the text "Close"` | The button is only an × or a picture. Replace `tap: Close` with what stands after `Write there:` |
+| `there is no "Close" in that window` | The button has another name. In the report, the step under **Yes** has what to write after `tap:` |
+| `"Close" is in that window more than once` | Name the button by its ID: `tap: { id: offer-close }`. A developer can tell you the ID |
+| `the page does not show where its window begins and ends` | Add the ID of the window: `{ visible: Special offer, tap: Close, in: { id: offer } }`. A developer can tell you the ID |
+| `"Close" was tapped once, but the window is still there` | Close it by hand. If that does not work either, the button is broken. Report it |
 
 ## Cards that slide sideways
 
@@ -113,7 +226,8 @@ MimicProof cannot read a code from a text message, an email or an app, and it do
 ## Checks that prove something
 
 - **After a tap, check words that only appear when it worked**, such as "Your order is complete". A title like "Payment result" also shows up when the payment fails.
-- **Do not rely on `notVisible` for errors.** You have to guess the exact words. If you wrote `notVisible: Could not save` and the app says "Save failed", the test passes. Check the message for success as well.
+- **Do not rely on `notVisible` for errors.** You have to guess the exact words. If you wrote `notVisible: Could not save` and the app says "Save failed", the test passes. It also passes if the right words come up but go away by themselves before the time limit, and there is no note about that yet. So check the message for success as well. Some apps say "Done" and show an error at the same time. Then only [opening the page again](#did-it-really-save) shows whether it worked.
+- **Check the message for success first, and `notVisible` after it.** Many messages go away after a few seconds, and `notVisible` keeps watching until the time limit. If it comes first, "Saved" may be gone before the test looks for it. The test then fails, although the app is fine.
 - **To check that something is gone, also check something that should still be there.** An empty page has no error message on it either.
 - **The grey hint inside an empty field does not count as visible.** `visible: Search products` fails if those words are only a hint. To check what a field holds, use `value`, as in the next example.
 
@@ -142,7 +256,9 @@ steps:
   - expect: { visible: { role: textbox, name: Display name }, value: Kim Two }
 ```
 
-`open` without `reset` loads the site again and stays logged in. If the field is on another page, add the steps that lead there after each `open`.
+`open` without `reset` loads the site again. If the field is on another page, add the steps that lead there after each `open`.
+
+**If your site needs a login**, add `- use: login.yaml` after the first `open` ([how to write that file](../../README.md#test-your-own-site), step 6). Most sites keep you logged in after that, but some apps forget the login every time the page loads. To find out, log in by hand and reload the page in the browser. If you have to log in again, add `- use: login.yaml` after **every** `open`. If you are still logged in, leave it out there. The test would fail, because there is no Log in button to tap.
 
 **For a setting that you turn on or off, do both in one test.** Turn it on and check, then turn it off and check. This one starts with the setting off:
 
@@ -167,8 +283,8 @@ steps:
 - **If your app shows no message**, replace each `Saved` line with these two. Use a word that stays on the page, and the error you would expect:
 
   ```yaml
-  - expect: { visible: Settings }
-  - expect: { notVisible: Could not save }
+    - expect: { visible: Settings }
+    - expect: { notVisible: Could not save }
   ```
 
   `notVisible` keeps watching until the time limit, so the app has time to save, even if you do not know the exact words of the error. This takes 10 seconds each time, unless you changed the limit. An app that needs longer than the limit to save still fails.
@@ -194,7 +310,9 @@ steps:
   - expect: { notVisible: Umbrella }
 ```
 
-"Banana" was in the cart before the test. Checking it shows that the rest of the list is still there.
+"Banana" was in the cart before the test. Checking it shows that the rest of the list is still there. If every row has the same Remove button, write `tap: { text: Remove, row: Umbrella }`.
+
+**If you remove something on another page and then go back to the list, write it exactly as the list shows it:** `notVisible: Apple $3.00`, not `notVisible: Apple`. With only the name, the test can pass even if the row "Apple $3.00" is still in the list, sometimes without a note.
 
 ### Notes after `notVisible`
 
@@ -203,18 +321,41 @@ You removed "Apple", and now the page says "Apple was removed from your cart." T
 | The note says | What to do |
 |---|---|
 | `"Apple" went away from one place, but it is still here: "Apple was removed from your cart."` | Check that message too, before the `notVisible`: `expect: { visible: Apple was removed from your cart. }` |
-| `"Apple" is not there on its own, but it is part of a longer text` | Write the whole text of the row that should go away: `expect: { notVisible: Apple $3.00 }`. This is also the stricter check. If the row is still there, it fails, while `notVisible: Apple` only adds this note |
+| `"Apple" is not there on its own, but it is part of a longer text` | Write the whole text of the row that should go away: `expect: { notVisible: Apple $3.00 }`. This is also the stricter check. If the row is still there, it fails, while `notVisible: Apple` still passes, and does not always add this note |
+| `"Apple" is gone, but the line in its place still has the word: "Apple (removing...)"` | The line stayed like this until the time ran out. If it should have gone away, the app is slow or stuck. Report it. If the page is right that way, look at the end of the note. After `add this check`, it shows what to add before the `notVisible`: `expect: { visible: "Apple (removing...)" }` |
+| The same, but it ends with `check other text that newly appears after this step` | The line has a time or another number in it, such as "Apple (removed at 19:41)", and that may be different next time. If the page is right that way, check something else that is new after the tap, before the `notVisible`, such as `expect: { visible: Your cart has changed }` |
 | `"Menu" is not there as text, but a button with a picture has that name` | Say that you mean the button: `expect: { notVisible: { role: button, name: Menu } }`. This fails while the button is on the screen |
+| `"Apple" stands alone in its row, so "Overdue" is not there either` | Look at the page. **If "Apple" is only left in a menu**, its row is gone. If the app should have kept the row, report it. To make the test fail then, check something else in the row before the `notVisible`: `expect: { visible: { text: "Order #1002", row: Apple } }`. **If it is the right row, and nothing else should be in it**, you can ignore the note. If no row should have the word, write `expect: { notVisible: Overdue }`, which gives no note |
 
 If the note shows something that should not be there, it may be a bug. Do not make it go away.
+
+### When one message replaces another
+
+In some shops, "Added to cart" turns into "$3.00 to go for free delivery" after a moment. If your test adds a second product while the first "Added to cart" is still there, `notVisible` can fail with `text="Added to cart" is no longer on the screen either`, although the app is fine. After the last tap, check only the message that stays:
+
+```yaml
+name: A customer adds two products
+app: my-site
+steps:
+  - open: { reset: true }
+  - tap: Add Apple
+  - expect: { visible: Added to cart }
+  - tap: Add Grapes
+  - expect: { visible: $3.00 to go for free delivery }
+  - expect: { notVisible: Could not add }
+```
+
+If you check both messages after the last tap, the test still fails.
 
 ## More than one test
 
 Give each test its own file and its own `name`. Run several by listing them:
 
 ```sh
-npx mimicproof test first.yaml orders.yaml --platform web
+npx mimicproof test first.yaml orders.yaml
 ```
+
+All of them are in [one report](when-a-test-fails.md#1-open-the-report). The ones that need a look come first.
 
 Start every test with `open: { reset: true }`. Otherwise it may still be logged in from the test before it, and the Log in button will not be there.
 
@@ -228,4 +369,31 @@ apps:
       url: http://localhost:3000/
 ```
 
-If the project is in Git, add `.mimicproof/` and `node_modules/` to `.gitignore`. The first only holds screenshots of failures, and the second is what npm installed.
+### If the project is in Git
+
+Put these lines in the file `.gitignore`, next to `mimicproof.config.yaml`. If there is none, make it with `New-Item .gitignore` in PowerShell, or `touch .gitignore` on macOS and Linux:
+
+```text
+node_modules/
+.mimicproof/
+mimicproof-report/
+```
+
+The first is what npm installed. The other two hold pictures and text from your site, and there may be customer data in them. With these lines, Git leaves them out, so they are not shared together with your tests.
+
+### On a build server
+
+`--junit` also saves the results as JUnit XML, a format made for build servers. You choose the name of the file:
+
+```sh
+npx mimicproof test first.yaml orders.yaml --junit results.xml
+```
+
+**We have not tried it on a real build server yet.** This is what we know:
+
+- **The file is replaced on every run**, unlike the report. MimicProof puts it in the folder where you run the command.
+- **It has no pictures.** If you want them, have the server keep the folder `mimicproof-report` too.
+- **It has text from the screen in it**, so there may be customer data in it, as in the report. The passwords that your tests use are hidden, but in rare cases [a part of one can still show](when-a-test-fails.md#5-send-it-to-a-developer). If the project is in Git, add `results.xml` to `.gitignore` as well.
+- **`failure`** means that something was not as the test expects. **`error`** means that the app could not be checked.
+- **The exit code counts too:** `0` passed, `1` failed, `2` could not be checked. If the settings file is wrong, the run ends with `2` and writes no file, so an old one may still be there.
+- Set `MY_SITE_PASSWORD` in the settings of the server, in the place it has for secrets. Do not write the password into a file.

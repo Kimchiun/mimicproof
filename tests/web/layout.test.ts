@@ -61,6 +61,7 @@ test('Reports areas it cannot read, new windows and dialogs instead of hiding th
   const app = await web.show(`<iframe src="/frame"></iframe><button onclick="S.ok=confirm('정말 지울까요?')">삭제</button><button onclick="window.open('/frame')">새 창</button>`, 400);
   await failsWith(app.tap({ text: '카드 결제' }), 'exists', /iframe/);
   await app.tap({ text: '삭제' });
+  await app.dialog({ answer: 'dismiss' });
   await app.tap({ text: '새 창' });
   await app.expect({ visible: { text: '삭제' } });
   const said = web.driver.events().map((e) => e.message).join('\n');

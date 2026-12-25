@@ -2,6 +2,7 @@ node_modules/
 spikes/tools/
 *.log
 .mimicproof/
+mimicproof-report/
 dist/
 android/.gradle/
 android/**/build/

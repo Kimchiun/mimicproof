@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { App, StepFailure, type Condition } from '../../src/core/engine.ts';
 import { UsageError } from '../../src/core/errors.ts';
+import type { Hearing } from '../../src/core/types.ts';
 import { FakeDriver, node } from './fake.ts';
 
 const app = (d: FakeDriver, ms = 50) => new App(d, {}, ms);
@@ -104,4 +105,32 @@ test('Leaves a note when the screen never settles', async () => {
   d.settled = false;
   await a.press('enter');
   assert.match(a.notes.join(), /계속 바뀜/);
+});
+
+test('Waits for the app to listen to a button, but taps it anyway after half the time limit, and does not wait for it again', async () => {
+  const d = Object.assign(new FakeDriver([node({ testId: 'ok' })]), { hears: async (): Promise<Hearing> => ({ by: 'no', calm: 0, page: '', visit: '' }) }), a = app(d, 600);
+  const timed = async () => { const t = performance.now(); await a.tap({ id: 'ok' }); return performance.now() - t; };
+  const first = await timed();
+  assert.ok(first >= 290 && first < 600, `${first}`);
+  assert.ok(await timed() < 150);
+  assert.deepEqual(d.pressed, ['n1', 'n1']);
+});
+
+test('Taps at once when the app listens, or when nobody can tell', async () => {
+  for (const by of ['yes', 'maybe'] as const) {
+    const d = Object.assign(new FakeDriver([node({ testId: 'ok' })]), { hears: async (): Promise<Hearing> => ({ by, calm: 0, page: '', visit: '' }) }), t = performance.now();
+    await app(d, 600).tap({ id: 'ok' });
+    assert.ok(performance.now() - t < 200);
+  }
+});
+
+test('Does not wait for a page that has been quiet for long', async () => {
+  const d = Object.assign(new FakeDriver([node({ testId: 'ok' })]), { hears: async (): Promise<Hearing> => ({ by: 'no', calm: 5_000, page: '', visit: '' }) }), t = performance.now();
+  await app(d, 600).tap({ id: 'ok' });
+  assert.ok(performance.now() - t < 200);
+});
+
+test('When the app freezes, the error says where the tool has been waiting', async () => {
+  const d = Object.assign(new FakeDriver([node({ testId: 'ok' })]), { press: () => new Promise<never>(() => {}) });
+  await assert.rejects(app(d, 300).tap({ id: 'ok' }), (e: Error) => /press/.test(e.stack ?? '') && /engine\.ts/.test(e.stack ?? ''));
 });

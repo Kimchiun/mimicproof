@@ -1,21 +1,21 @@
 import { LineCounter, parseDocument, isMap, isScalar, isSeq, type Node, type YAMLMap } from 'yaml';
 import { say } from '../i18n/index.ts';
 import type { App, Expectation } from './engine.ts';
-import type { Selector } from './locate.ts';
+import { sound, titleOf, type Selector } from './locate.ts';
 import { closest } from './similar.ts';
 import type { Key, Role } from './types.ts';
 
 /** code: the user wrote it in TypeScript. An error inside it is not the tool's fault. */
-export interface Step { title: string; /** The file and line where the step is written. */ file?: string; line?: number; code?: boolean; run(app: App): Promise<void> }
+export interface Step { title: string; /** The file and line where the step is written. */ file?: string; line?: number; code?: boolean; /** The secret value that it types. Known before the test starts, so that it is hidden even if the test stops before this step. */ secret?: string; /** What a step types, for the report: the name of the environment variable that holds it, or the text itself. */ typed?: { env: string } | { text: string }; run(app: App): Promise<void> }
 export interface Flow { name: string; app: string; file: string; steps: Step[] }
 
 /** Thrown when a test file is wrong. This is kept apart from failures of the app. */
 export class FlowError extends Error { override name = 'FlowError'; }
 
-const ROLES: Role[] = ['button', 'link', 'textbox', 'checkbox', 'radio', 'switch', 'combobox', 'tab', 'heading', 'image', 'list', 'listitem', 'text'];
-const COMMANDS = ['open', 'tap', 'longPress', 'type', 'clear', 'press', 'swipe', 'scrollTo', 'expect', 'use'];
+const ROLES: Role[] = ['button', 'link', 'textbox', 'checkbox', 'radio', 'switch', 'combobox', 'tab', 'menuitem', 'option', 'heading', 'image', 'list', 'listitem', 'text'];
+const COMMANDS = ['open', 'tap', 'longPress', 'type', 'clear', 'choose', 'dialog', 'press', 'swipe', 'scrollTo', 'expect', 'use'];
 /** Names that people coming from other tools often use. */
-const ALIASES: Record<string, string> = { click: 'tap', touch: 'tap', input: 'type', inputText: 'type', fill: 'type', scroll: 'scrollTo', assert: 'expect', assertVisible: 'expect', check: 'expect', launchApp: 'open', goto: 'open', runFlow: 'use' };
+const ALIASES: Record<string, string> = { click: 'tap', touch: 'tap', input: 'type', inputText: 'type', fill: 'type', select: 'choose', selectOption: 'choose', pick: 'choose', confirm: 'dialog', alert: 'dialog', acceptAlert: 'dialog', acceptDialog: 'dialog', scroll: 'scrollTo', assert: 'expect', assertVisible: 'expect', check: 'expect', launchApp: 'open', goto: 'open', runFlow: 'use' };
 const KEYS: Key[] = ['back', 'enter', 'tab', 'escape'];
 
 export interface LoadOptions { file: string; env: Record<string, string | undefined>; include(path: string, from: string): { file: string; source: string } }
@@ -59,15 +59,17 @@ export function parseFlow(source: string, options: LoadOptions, trail: string[] 
   const bool = (n: Node | undefined, what: string): boolean => (isScalar(n) && typeof n.value === 'boolean' ? n.value : fail(n, words.needsBoolean(what)));
   const optional = <T>(n: Node | undefined, f: (n: Node) => T): T | undefined => (n === undefined ? undefined : f(n));
   const oneOf = <T extends string>(n: Node | undefined, all: T[], what: string): T => { const v = scalar(n, what) as T; return all.includes(v) ? v : fail(n, words.unknownValue(what, v, all.join(', '))); };
+  /** Found before anything runs, with the line it is in. */
+  const filled = (n: Node | undefined, s: Selector): Selector => { try { sound(s); } catch (e) { fail(n, (e as Error).message); } return s; };
   const selector = (n: Node | undefined, what: string): Selector => {
-    if (isScalar(n)) return { text: scalar(n, what) };
-    const m = map(n, ['id', 'role', 'name', 'text'], what);
+    if (isScalar(n)) return filled(n, { text: scalar(n, what) });
+    const m = map(n, ['id', 'role', 'name', 'text', 'row'], what);
     if (!Object.keys(m).length) fail(n, words.noConditions(what));
-    return { ...(m.id && { id: scalar(m.id, 'id') }), ...(m.role && { role: oneOf(m.role, ROLES, 'role') }), ...(m.name && { name: scalar(m.name, 'name') }), ...(m.text && { text: scalar(m.text, 'text') }) };
+    if (m.row && Object.keys(m).length === 1) fail(m.row, words.onlyRow);
+    return filled(n, { ...(m.id && { id: scalar(m.id, 'id') }), ...(m.role && { role: oneOf(m.role, ROLES, 'role') }), ...(m.name && { name: scalar(m.name, 'name') }), ...(m.text && { text: scalar(m.text, 'text') }), ...(m.row && { row: scalar(m.row, 'row') }) });
   };
-  const show = (s: Selector) => Object.values(s).join(' ');
   /** Text alone means the field with that label. */
-  const field = (n: Node | undefined, what: string): Selector => (isScalar(n) ? { field: scalar(n, what) } : selector(n, what));
+  const field = (n: Node | undefined, what: string): Selector => (isScalar(n) ? filled(n, { field: scalar(n, what) }) : selector(n, what));
   const unknown = (n: Node, command: string, bare = false): never => {
     const glued = command.match(/^(\w+):/)?.[1];
     if (glued && COMMANDS.includes(glued)) fail(n, words.needsSpace(glued));
@@ -84,7 +86,7 @@ export function parseFlow(source: string, options: LoadOptions, trail: string[] 
     if (isScalar(n)) return n.value === null ? fail(n, words.emptyStep) : unknown(n, command0(n), true);
     if (!isMap(n) || n.items.length !== 1) return fail(n, words.oneCommand);
     const pair = (n as YAMLMap<Node, Node>).items[0]!, command = String(isScalar(pair.key) ? pair.key.value : ''), v = pair.value ?? fail(pair.key, words.emptyValue(command0(pair.key)));
-    const make = (title: string, run: Step['run']): Step[] => [{ title, file, line, run }];
+    const make = (title: string, run: Step['run'], more: Pick<Step, 'secret' | 'typed'> = {}): Step[] => [{ title, file, line, ...more, run }];
     switch (command) {
       case 'open': {
         const m = map(v, ['reset', 'params'], 'open');
@@ -93,23 +95,35 @@ export function parseFlow(source: string, options: LoadOptions, trail: string[] 
         const params = Object.fromEntries(isMap(m.params) ? (m.params as YAMLMap<Node, Node>).items.map((p) => [String(isScalar(p.key) ? p.key.value : ''), scalar(p.value ?? undefined, words.paramValue)]) : []);
         return make(titles.open, (a) => a.open({ reset, params }));
       }
-      case 'tap': { const s = selector(v, command); return make(titles.tap(show(s)), (a) => a.tap(s)); }
-      case 'longPress': { const s = selector(v, command); return make(titles.longPress(show(s)), (a) => a.longPress(s)); }
-      case 'clear': { const s = field(v, command); return make(titles.clear(show(s)), (a) => a.clear(s)); }
-      case 'scrollTo': { const s = selector(v, command); return make(titles.scrollTo(show(s)), (a) => a.scrollTo(s)); }
+      case 'tap': { const s = selector(v, command); return make(titles.tap(titleOf(s)), (a) => a.tap(s)); }
+      case 'longPress': { const s = selector(v, command); return make(titles.longPress(titleOf(s)), (a) => a.longPress(s)); }
+      case 'clear': { const s = field(v, command); return make(titles.clear(titleOf(s)), (a) => a.clear(s)); }
+      case 'choose': {
+        const m = map(v, ['from', 'under', 'option'], 'choose');
+        if (!m.from || !m.option) fail(n, words.needsFrom);
+        const s = field(m.from, 'from'), under = optional(m.under, (x) => scalar(x, 'under')), option = scalar(m.option, 'option');
+        return make(titles.choose(titleOf(s), under === undefined ? option : `${under} > ${option}`), (a) => a.choose(s, option, { under }));
+      }
+      case 'dialog': {
+        const answers: ('accept' | 'dismiss')[] = ['accept', 'dismiss'];
+        if (isScalar(v)) { const answer = answers.find((a) => a === v.value) ?? fail(v, words.needsAnswer); return make(titles.dialog(answer, ''), (a) => a.dialog({ answer })); }
+        const m = map(v, ['text', 'answer'], 'dialog'), text = optional(m.text, (x) => scalar(x, 'text')), answer = optional(m.answer, (x) => oneOf(x, answers, 'answer'));
+        if ((text === undefined && answer === undefined) || (text !== undefined && !text.trim())) fail(n, words.needsAnswer);
+        return make(titles.dialog(answer ?? '', text ?? ''), (a) => a.dialog({ text, answer }));
+      }
+      case 'scrollTo': { const s = selector(v, command); return make(titles.scrollTo(titleOf(s)), (a) => a.scrollTo(s)); }
       case 'press': { const k = oneOf(v, KEYS, 'press'); return make(titles.press(k), (a) => a.press(k)); }
       case 'swipe': { const d = oneOf(v, ['up', 'down', 'left', 'right'], 'swipe'); return make(titles.swipe(d), (a) => a.swipe(d)); }
       case 'type': {
         const m = map(v, ['into', 'text', 'env', 'secret'], 'type');
         if (!m.into) fail(n, words.needsInto);
         if (!m.text === !m.env) fail(n, words.textOrEnv);
-        const s = field(m.into, 'into'), secret = optional(m.secret, (x) => bool(x, 'secret')) ?? false;
-        const name = optional(m.env, (x) => scalar(x, 'env'));
+        const s = field(m.into, 'into'), name = optional(m.env, (x) => scalar(x, 'env')), secret = (optional(m.secret, (x) => bool(x, 'secret')) ?? false) || name !== undefined;
         const text = name === undefined ? scalar(m.text, 'text') : options.env[name] ?? fail(m.env, words.noEnv(name));
         // With an empty password the login would fail, and that would look like a bug in the app.
         if (name !== undefined && !text.trim()) fail(m.env, words.emptyEnv(name));
         // Whether it is a password field is only known when it runs. The title does not show the value; the engine tells after typing.
-        return make(titles.type(show(s)), (a) => a.type(s, text, { secret: secret || name !== undefined }));
+        return make(titles.type(titleOf(s)), (a) => a.type(s, text, { secret }), { secret: secret ? text : undefined, typed: name === undefined ? { text } : { env: name } });
       }
       case 'expect': {
         const m = map(v, ['visible', 'notVisible', 'text', 'value', 'enabled', 'checked', 'count'], 'expect');
@@ -122,7 +136,7 @@ export function parseFlow(source: string, options: LoadOptions, trail: string[] 
           count: optional(m.count, (x) => { const c = Number(scalar(x, 'count')); return Number.isInteger(c) && c >= 0 ? c : fail(x, words.badCount); }),
         };
         const facts = [e.text !== undefined && titles.text(e.text), e.value !== undefined && titles.value, e.enabled !== undefined && (e.enabled ? titles.enabled : titles.disabled), e.checked !== undefined && (e.checked ? titles.checked : titles.unchecked), e.count !== undefined && titles.count(e.count)].filter(Boolean);
-        return make(e.visible ? titles.check(show(e.visible), facts.join(', ')) : titles.checkGone(show(e.notVisible!)), (a) => a.expect(e));
+        return make(e.visible ? titles.check(titleOf(e.visible), facts.join(', ')) : titles.checkGone(titleOf(e.notVisible!)), (a) => a.expect(e));
       }
       case 'use': {
         const path = scalar(v, 'use');

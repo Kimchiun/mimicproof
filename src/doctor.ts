@@ -1,7 +1,9 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { loadConfig } from './core/config.ts';
+import { allowed, plainAddress } from './ai/scope.ts';
+import { loadConfig, type Config } from './core/config.ts';
 import { say } from './i18n/index.ts';
 import type { Platform } from './core/types.ts';
 import { Adb, findSdk, sdkTool, type Device } from './drivers/adb.ts';
@@ -38,8 +40,17 @@ export async function doctor(platforms: Platform[]): Promise<number> {
 }
 
 async function common(): Promise<Finding[]> {
-  const m = say().doctor, config = await loadConfig().then((c) => good(m.apps(Object.keys(c.apps).join(', '))), (e: Error) => bad(e.message, m.writeConfig));
-  return [nodeIsNew() ? good(`Node.js ${process.versions.node}`) : bad(`Node.js ${process.versions.node}`, m.installNode), config];
+  const m = say().doctor, config = await loadConfig().then(async (c) => [good(m.apps(Object.keys(c.apps).join(', '))), good(say().ai.doctor(await seenByAi(c)))], (e: Error) => [bad(withoutLogin(e.message), m.writeConfig)]);
+  return [nodeIsNew() ? good(`Node.js ${process.versions.node}`) : bad(`Node.js ${process.versions.node}`, m.installNode), ...config];
+}
+
+/** How much of each app AI tools may see now. */
+async function seenByAi(config: Config): Promise<string> {
+  const { state } = say().ai, all = await Promise.all(Object.entries(config.apps).map(async ([name, app]) => {
+    const at = await Promise.all([app.web?.url, app.android?.package].flatMap((a) => (a === undefined ? [] : [allowed(config, name, a)]))), on = at.find((a) => a.grant);
+    return on?.grant ? state[on.scope](name, on.grant.since) : state.off(name);
+  }));
+  return all.join(', ');
 }
 
 async function web(): Promise<Finding[]> {
@@ -51,14 +62,29 @@ async function web(): Promise<Finding[]> {
   } catch { return [bad(say().doctor.noBrowser, say().doctor.installBrowser)]; }
 }
 
+const REACH_MS = 5_000;
+/** Whether anything answers at an address. The password in it stays here: it is not needed to find out, and fetch does not take such an address. follow: also asks wherever the first answer sends us. */
+export async function answers(address: string, follow = true): Promise<boolean> {
+  try {
+    const url = new URL(address);
+    if (url.protocol === 'file:') return existsSync(fileURLToPath(url));
+    url.username = url.password = '';
+    const r = await fetch(url, { signal: AbortSignal.timeout(REACH_MS), redirect: follow ? 'follow' : 'manual' });
+    void r.body?.cancel().catch(() => undefined);
+    return true;
+  } catch { return false; }
+}
+/** A message about a wrong address, without the name and password in front of its @. */
+export const withoutLogin = (message: string): string => message.replace(/("(?:[a-z][a-z\d+.-]*:\/\/)?)[^\s"]+@/gi, '$1...@');
+
 /** Checks whether the address written in the settings file opens. */
 async function reachable(): Promise<Finding[]> {
   const m = say().doctor, apps = await loadConfig().then((c) => Object.entries(c.apps), () => []);
   return Promise.all(apps.flatMap(([name, app]) => (app.web ? [{ name, url: app.web.url }] : [])).map(({ name, url }) =>
-    fetch(url, { signal: AbortSignal.timeout(5_000) }).then(() => good(m.connected(name, url)), () => bad(m.notConnected(name, url), m.startApp))));
+    answers(url).then((yes) => (yes ? good(m.connected(name, plainAddress(url))) : bad(m.notConnected(name, plainAddress(url)), m.startApp)))));
 }
 
-async function android(): Promise<Finding[]> {
+export async function android(): Promise<Finding[]> {
   const m = say().doctor;
   if (!sdkTool('platform-tools', 'adb')) return [bad(m.noAdb(findSdk() ?? ''), m.installSdk)];
   const agent = existsSync(AGENT_APK) ? good(m.agent) : bad(m.noAgent, m.buildAgent);

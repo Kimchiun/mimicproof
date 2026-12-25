@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { startShop } from '../../examples/shop-web/server.ts';
+import { Project, configFor, connect } from '../mcp/tool.ts';
 
 const root = resolve(import.meta.dirname, '../..');
 let dir = '', shop: Awaited<ReturnType<typeof startShop>>, packed: { files: { path: string }[]; filename: string };
@@ -105,6 +106,22 @@ test('doctor checks only the web, and does not ask to fix platforms that do not 
   const asked = await tool(dir, 'test', 'order.yaml', '--platform', 'android');
   assert.match(asked.out, /This version tests the web only/);
   assert.equal(asked.code, 2);
+});
+
+test('An AI tool can connect to the installed tool, which only names platforms that work', async () => {
+  const p = await Project.create({ 'mimicproof.config.yaml': configFor({ shop: { url: shop.url } }) });
+  await p.let('shop', 'names');
+  const t = await connect(p, { env: { SHOP_PASSWORD: 'shop-pass-1' }, program: [process.execPath, join(dir, 'node_modules/mimicproof/dist/cli.js')] });
+  try {
+    const { tools } = await t.client.listTools();
+    assert.equal(tools.length, 8);
+    assert.doesNotMatch(JSON.stringify(tools.map((x) => x.inputSchema)), /android/i);
+    assert.equal((await t.call('check_setup')).own.ready, true);
+    assert.equal((await t.call('open_app', { app: 'shop' })).own.result, 'opened');
+    const r = await t.call('do_step', { step: '- type: { into: Email, text: test@example.com }\n- type: { into: Password, env: SHOP_PASSWORD }\n- tap: Log in\n- expect: { visible: Products }' });
+    assert.equal(r.own.draftSteps, 5, r.text);
+    assert.equal((await t.call('save_test', { file: 'login.yaml', name: 'Logging in' })).own.result, 'saved');
+  } finally { await t.close(); await p.remove(); }
 });
 
 test('Installs the types along with the tool', async () => {

@@ -1,77 +1,118 @@
 # When a test fails
 
-MimicProof tells you what went wrong and what was on the screen. **It does not tell you yet whether the app or the test is at fault.** This page helps you decide. If you are still not sure at the end, send the result to a developer.
+Every run saves a report. When a test fails, the report says what went wrong, shows the screen at that moment, and asks you a question. **It does not tell you yet whether the app or the test is at fault.** Your answer to the question does. This page helps when you need more than the report. If you are still not sure at the end, send the report to a developer.
 
-**Copy the screenshot before you run the test again.** The next run can replace it.
+## 1. Open the report
 
-## 1. Was the app checked at all?
+The end of the output says where it is:
 
-Look at the last line. If it says `not run` or `could not be checked`, the test never got an answer about the app. Fix this first:
+```text
+1 test: 0 passed, 1 failed
+Report: mimicproof-report\1224-0705.html
+```
+
+Double-click that file, and it opens in your browser. It also opens without internet, and on a computer that does not have MimicProof.
+
+![A report. At the top: Could not tap "Pay". It was not on the screen, but something similar was: "Pay later" (button). Below it are a question with what to do for each answer, and a picture of the screen with a red box around "Pay later".](../readme/report.png)
+
+**Start with "What to do next".** Most of the time it asks one question, and says what to do for each answer. If you can answer it, do that, and you are done. If there is no question, only `Send this file to a developer`, then the app or its server usually reported an error after the last action. You do not have to find out more. If it goes on with `If they say that the screen was changed on purpose`, leave the test as it is until a developer has told you so. The rest of the report shows more:
+
+| Part | What it shows |
+|---|---|
+| **The screen when it stopped** | A picture of that moment. The red box marks what the failure is about, if MimicProof knows where that was |
+| **What MimicProof saw** | What was on the screen instead, and how long it waited |
+| **Errors the app reported** | Errors in the app itself, and requests to the server that failed or got no answer. A request that the server turned down, such as a login with a wrong password, is not an error of the app. It is under **What MimicProof saw** and in the list of steps |
+| **Steps** | Every step, how long it took, and its line in the test file |
+| **Could not be confirmed** | [Notes](#a-pass-can-have-notes-too) about things that MimicProof could not check |
+| **For developers** | The full message, as the terminal shows it, what the test typed, and the command that runs the test again |
+
+- **The folder `mimicproof-report` is next to `mimicproof.config.yaml`.** The name of a report is the date and time when the run started. `1224-0705` is December 24, 7:05. A second run in the same minute gets `-2` at the end.
+- **A new run never replaces an earlier report.** Nothing deletes the old ones either, so delete those you no longer need.
+- **If you ran several tests, they are all in one report.** The ones that need a look come first.
+- **`6 failed (5 stopped in the app, 1 to correct in the test)`** only says where they stopped. The app may still be fine. The one to correct has no check that proves anything.
+
+## 2. Was the app checked at all?
+
+The report says `Could not be checked` or `Not run` above the headline when the test never got an answer about the app. Fix this first:
 
 | What you see | What to do |
 |---|---|
-| `File not found: ...` or `Could not find mimicproof.config.yaml` | Are you in the right folder? Type `dir` to see what is in it. If the message also names a file that ends in `.txt`, [rename that file](../../README.md#test-your-own-site) |
-| `A test file must be written as "name: value"` or `apps needs at least one app` | Did you save the file it names? Until you save it in your editor, the file is still empty |
-| `The environment variable ... is not set` | [Set the password again](#the-password-may-be-wrong). Each new terminal window starts without it |
-| `Cannot connect to ...` | Open the same address in your own browser. Is the site running? Is the address in `mimicproof.config.yaml` right? |
+| `File not found: ...` | Are you in the right folder? Type `dir` to see what is in it. If the report also names a file that ends in `.txt`, [rename that file](../../README.md#test-your-own-site) |
+| `A test file must be written as "name: value"` | Did you save the file it names? Until you save it in your editor, the file is still empty |
+| `This test needs a value in the environment variable ...`, or `The environment variable ... is not set` in the terminal | The test file is fine. Each new terminal window starts without the password. The report shows the command that sets it. Put your test password between [the single quotes](#the-password-may-be-wrong) |
+| `Could not connect to ...` | Open the same address in your own browser. Is the site running? Is the address in `mimicproof.config.yaml` right? |
+| `The server answered with 503, so the app did not open`, or the same with 502 or 504 | Something answers at that address, but the site is not ready. Someone may be updating it. Try again a little later, or ask whoever looks after the test server |
+| `The text, name or id to look for is empty` | The test has quotes with nothing between them, as in `notVisible: ""`. To check that something is gone, name it by its ID: `expect: { notVisible: { id: total } }`. If that fails because an empty box is still on the screen, write `expect: { visible: { id: total }, text: "" }` |
 | `The indentation or punctuation is off` | Compare the line it names with the line above it. Text with a `:`, `#` or comma needs quotes: `visible: "Total: $4.50"` |
 
-## 2. Read the failure
+**If the output has no line that starts with `Report:`,** the settings file or the command is wrong, and only the terminal tells you how:
 
-Find the line that starts with `FAIL`, read the lines under it, then open the screenshot. Its path is printed below them.
-
-```text
-  FAIL  Tap Banana (10039ms)
-
-    Tap text="Banana": the element is not on the screen. Looking for: text="Banana"
-      Buttons and links on the screen: "Apple $3.00", "Grapes $8.00"
-      Text that appeared after the last tap: "Products", "Apple", "$3.00", "Grapes", "$8.00"
-      Waited 10.0s (the element is not on the screen 10.0s)
-    This step is in examples\flows\order.yaml:7
-
-  Screenshot: .mimicproof\A-customer-can-order-a-banana-web.png
-```
-
-Here the test wanted to tap "Banana". The product page did open, but it only had "Apple" and "Grapes", even after 10 seconds.
-
-**The step may be in another file than your test.** `This step is in login.yaml:3` means line 3 of `login.yaml`, the file with the steps for logging in.
-
-**Look at the times after `Waited`.** They show what the test was waiting for, in order:
-
-```text
-      Waited 10.0s (the element is not on the screen 7.4s, the element keeps moving 0.0s, another element is in the way 2.6s)
-```
-
-This page was still loading when the time ran out. It may be slow, not broken. If the whole 10 seconds went to one thing, the page is more likely to be stuck, or the element was never there. To find out, give it more time: add `--timeout 30000` to the command. If the test passes then, tell the developers that the page is slow. If slow is normal on your test server, [raise the limit](your-own-site.md#more-than-one-test).
-
-## 3. Ask one question
-
-Find the line you got, and answer the question next to it.
-
-| What you see | Ask yourself |
+| What you see | What to do |
 |---|---|
-| `The screen is blank: there is no text, picture or button on it` | Is there also a line that starts with `LOG   [app]`? Then the app reported an error. If not, open the same page by hand. Is it blank there too? |
-| `There are no buttons or links on the screen` | Does the test server have data for this page? If you cannot see that yourself, ask whoever looks after the test server or its data |
-| `Buttons and links on the screen: ...`, without the one you want | Is it there under another name, such as "Sign in" instead of "Log in"? If not, should it still be on this page today? |
-| `the element is disabled` | What does the screenshot show near it? "Sold out" there means it is meant to be off. Is there a field to fill in first? |
-| `Similar elements: button name="Pay later"` | Does it still do the same thing, and only its name changed? |
-| `Text that appeared after the last tap: "Wrong email or password"` | Can you log in by hand with the same account? [The password may be wrong](#the-password-may-be-wrong) |
-| `Expected text "$4.50", got "$45.00"` | Which of the two is right today? |
-| `Expected checked true, got false` | Did an earlier run stop halfway and leave this setting on? Then this run turned it off instead of on. [Make sure it is off](your-own-site.md#did-it-really-save) and run the test again. If it still fails, turn the setting on by hand. Is it still on when you open the page again? |
-| `The element is gone, but text="Banana" is no longer on the screen either` | Should "Banana" have stayed? Then the app removed too much. Report it |
-| `another element is in the way`, with `In the way: "Loading"` | Slow or stuck? Look at the times after `Waited`, as above. If it is stuck, send it to a developer |
-| `another element is in the way`, with a newsletter or cookie window | Does it appear every time? Then [add a step that closes it](your-own-site.md#windows-that-only-appear-sometimes) |
-| `No text on the screen has changed since` | Do the same tap by hand. Does anything happen? If the last tap was on a checkbox, skip this line: a checkbox does not change any text |
-| `LOG   [app] Uncaught exception: ...` | Nothing to ask. The app itself reported an error. Send that line to a developer |
+| `Could not find mimicproof.config.yaml` | Go to the folder with that file in it. If the message also names a file that ends in `.txt`, [rename that file](../../README.md#test-your-own-site) |
+| `apps needs at least one app` | Did you save `mimicproof.config.yaml`? Until you save it in your editor, the file is still empty |
+| `write the address of "my-site" like this` | Compare `mimicproof.config.yaml` with the lines under the message. The address goes after `url:`, and the spaces at the start of each line have to be the same |
+| `web.url must be a whole address` | Put `http://` or `https://` in front of the address, as in your browser |
+
+`The report was not saved` is something else. The results in the terminal still count, and the end of that line says why there is no file.
+
+## 3. When the question is not enough
+
+For these, there is more to check than the report says:
+
+| The report says | What to check |
+|---|---|
+| `After the last tap, this came up: "Wrong email or password"` | Can you log in by hand with the same account? [The password may be wrong](#the-password-may-be-wrong). If the test uses `env`, the password is not in the test file, but in your terminal |
+| `"Loading" was in the way` | [Slow or stuck?](#slow-or-stuck) |
+| Something `was in the way`, and it is a newsletter or cookie window | List the window in `mimicproof.config.yaml`, and it is closed in every test. The report shows what to write under **It only comes up sometimes**. If there is a line for each button, take only the one that closes the window. If the report says that the button `may change data in the app`, find out first what it does. [How to list it, and what to do if it still does not close](your-own-site.md#windows-that-only-appear-sometimes) |
+| `The app asked "Delete this order?", and the test does not answer` | Do you know this question? Then add the step that the report shows. [How to answer](your-own-site.md#questions-and-messages-in-a-window). If the question is new, ask a developer whether it should be there |
+| `something similar was: "Save" (button)`, but the test looks for the message "Saved" | The button is not the message. Do not change the test to "Save". It would pass even if nothing was saved. Do the same steps by hand. If "Saved" does not come up there either, report it |
+| `The server turned down a request (401)`, or another number | The server said no to what the app sent. 401 and 403 usually mean that this account is not logged in, or not allowed to do this. 400, 409 and 422 usually mean that the server did not accept the values, for example because the name is already taken. Check the account and what the test types. If they are right, send the report to a developer |
+| `No text on the screen changed after "..." was tapped` | If that was a checkbox, skip this question. A checkbox does not change any text. Look at the picture instead. Is the element that the test wanted there, under another name? If it was the second tap on the same button, [the button may still be busy](#the-tap-came-too-early). The report also says this if a message came up and went away by itself. Tap by hand and read it. If it is an error, report it. If it is the message that the test looks for, check it right after the tap, [before any `notVisible`](your-own-site.md#checks-that-prove-something) |
+| `When it was tapped, nothing in the app was listening for taps on it` | Does the button work when you tap it by hand? If not, it is broken. Report it. If it does, [the tap came too early](#the-tap-came-too-early) |
+| `It was tapped right after the page opened, so the app may not have been ready for taps yet` | Open the page by hand, wait a few seconds, and tap. If nothing happens, the button is broken. Report it. If it works, [the tap came too early](#the-tap-came-too-early) |
+| `"..." should be checked, but it is not` | Did an earlier run stop halfway and leave this setting on? Then this run turned it off instead of on. [Make sure it is off](your-own-site.md#did-it-really-save) and run the test again. If it still fails, turn the setting on by hand. Is it still on when you open the page again? |
+| `The element is gone, but "Banana" is no longer on the screen either` | Should "Banana" have stayed? Then the app removed too much, or the page went blank. Report it. If it was only a message, check something that stays instead. If another message took its place, [check that one](your-own-site.md#when-one-message-replaces-another) |
+| `No answer came from the server` | Open the site in your own browser. If it does not open there either, the server has stopped. Start it again, or ask whoever looks after the test server, and run the test again. If it opens, send the report to a developer |
+| `In step 2, the server answered with an error (500)`, `In step 2, no answer came from the server`, or `In step 2, the app reported an error` | The error came earlier, so it may not be what stopped the test. Answer the question, but tell a developer about the error in any case |
 
 Then decide:
 
 - **The app changed on purpose:** update the test.
 - **The app should not do this:** report it, even if you do not know why it happens.
 - **The data, the server or your own settings are wrong:** neither the app nor the test needs a change. Put it right, or ask whoever looks after the test server, then run the test again.
-- **You cannot tell:** do the same steps by hand in a browser. If that does not settle it, send the result to a developer.
+- **You cannot tell:** do the same steps by hand in a browser. If that does not settle it, send the report to a developer.
 
 It helps to know whether this test has passed before. If it has, and nobody edited it, something else changed: the app, the data or the server. If it has never passed, check the test first.
+
+### Slow or stuck?
+
+Run the test again with more time. If something was in the way, copy the command under the question in the report. It has a longer time limit in it already. Otherwise add `--timeout 30000` to the command yourself. If the test passes then, the page is slow. Tell the developers. If slow is normal on your test server, [raise the limit](your-own-site.md#more-than-one-test). If it still fails, the page is more likely to be stuck. Send the report to a developer.
+
+When a test waited for more than one thing, the report shows them in order:
+
+```text
+Waited 10.0s (the element is not on the screen 6.7s, the element keeps moving 0.0s, another element is in the way 3.3s)
+```
+
+This page was still loading when the time ran out, so it may be slow, not broken.
+
+### The tap came too early
+
+Some pages show a button before it works. MimicProof waits for the button when it can see that nothing is listening for the tap yet, but not every page lets it see that.
+
+**Tell the developers.** Someone who is quick loses that tap too. Until it is fixed, put two checks before the tap. Use a word that is always on the page, and an error you would not want to see:
+
+```yaml
+  - open: { reset: true }
+  - expect: { visible: Settings }
+  - expect: { notVisible: Could not load }
+  - tap: Save
+```
+
+`notVisible` keeps watching until the time limit, and that gives the page time to get ready. It makes the test up to 10 seconds longer, unless you changed the limit.
+
+**A button can also be busy with your first tap.** Some buttons change from "Follow" to "Unfollow" at once, but ignore the next tap until the server has answered. Write the second tap with the [ID](your-own-site.md#how-to-say-which-element-you-mean) of the button, such as `tap: { id: follow }`. MimicProof then knows that it is the same button, and waits until the first tap is finished. If the button has no ID, put the two checks above between the taps.
 
 ### The password may be wrong
 
@@ -89,19 +130,39 @@ export MY_SITE_PASSWORD='your test password'
 
 Use the name that stands after `env:` in `login.yaml`, and **keep the single quotes**. With double quotes, a `$` in the password would be changed. If the password itself has a single quote in it, type that one twice in PowerShell.
 
+**If `login.yaml` says `text: "${MY_SITE_PASSWORD}"`**, change that part to `env: MY_SITE_PASSWORD`. With `text`, MimicProof types exactly those characters, not your password. The step still passes, and the output shows `(hidden value)` either way.
+
 ## 4. It is on the screen, but the test cannot find it
 
-This is usually about the test, not the app:
+This is usually about the test, not the app, even if the report asks something else.
 
-| What you see | What to do |
+**`look` shows you what to write.** It does the steps of the test again, and lists the screen where they stop, with the line to write for each element:
+
+```sh
+npx mimicproof look my-site --flow orders.yaml
+```
+
+The steps really happen in the app once more. [More about `look`](your-own-site.md#how-to-say-which-element-you-mean).
+
+The report also has a hint for many of these:
+
+| The report says | What to do |
 |---|---|
-| `... only as part of a longer text: "Welcome to Acme"` | Write the whole text. If this test used to pass, see [below](#only-the-look-of-the-app-changed) |
+| `... only as part of a longer text: "Welcome to Acme"` | Is the longer text right? "Not paid" is also a longer text than "Paid". If it is right, write the whole text. If this test used to pass, see [below](#only-the-look-of-the-app-changed) |
 | `... but with different capital letters: "welcome to acme"` | Write it the way the screen shows it |
-| `more than one element matches` | Compare the lines under it. If the one you want has its own ID or name, [use that](your-own-site.md#several-buttons-with-the-same-name). If they are all the same, ask a developer to add one. There is no other way yet. If one of them is left over from an earlier run, [clean it up](your-own-site.md#did-it-really-save) |
-| `Expected 2 elements, got 0`, with `Elements with that name but another role: link 2` | They are links, not buttons. [Write `role: link`](your-own-site.md#how-to-say-which-element-you-mean) |
-| `Similar elements:` shows a button with exactly your word, or `"More" is the name of a button, not text shown on the screen` | The button is a picture, and the word is only its name. Write `tap: { role: button, name: More }`, or the same after `visible:` |
+| `2 elements on the screen match it` | Say which row you mean, as in `tap: { text: Delete, row: Apple }`. In most lists and tables, the report shows this line for the first row. [More about rows](your-own-site.md#several-buttons-with-the-same-name). If one of them is left over from an earlier run, [clean it up](your-own-site.md#did-it-really-save) |
+| `It was not in the row with "Apple"` | Look at the picture. Is the button in that row? If it is in a bigger box around the row, use the heading of that box instead of "Apple". If the box has no heading, use [the ID of the button](your-own-site.md#when-row-does-not-work). If the button is missing, report it |
+| `No row with "Apple" was on the screen` | Is "Apple" written as on the screen? If it is, the row is missing. Report it |
+| `"Apple" is in more than one row` | Use a text that only this row has, such as the number of the order |
+| `The page does not show where the row with "Apple" begins and ends` | `row` does not work on this page. [Use an ID or a name](your-own-site.md#when-row-does-not-work) |
+| `Expected 2 of "View", but the screen shows 0`, and you can see them in the picture | Open **For developers**. If it says `another role: link 2`, they are links, not buttons. [Write `role: link`](your-own-site.md#how-to-say-which-element-you-mean) |
+| `Nothing on the screen reads "More", but there is a button with that name`, or `"More" is the name of a button, not text shown on the screen` | The button is a picture, and the word is only its name. Under **For developers**, the message ends with the words to use. Write them as a step: `- tap: { role: button, name: More }`, or `- expect: { visible: { role: button, name: More } }` |
+| `something similar was: "Logo" (picture)`, with exactly your word | The word is only the name of a picture. Write `tap: { role: image, name: Logo }` |
+| `This is a list to choose from` | `tap` and `type` do not work on a select box. Use `choose`. The line to write is under **For developers** |
+| `The app draws this list itself` | `choose` does not work here. Tap the box, and tap the option in the next step. Both lines are under **For developers** |
+| `Could not choose from "Choose a size". It was not on the screen`, and you can see it in the picture | This is most likely a list that the app draws itself. Write [two `tap` steps](your-own-site.md#choosing-from-a-list) instead |
 | You looked for an `id`, and the text is still there | The ID may have changed. Ask a developer, or look for the text instead |
-| `Some areas cannot be read: iframe` | The page has a part that comes from somewhere else, such as a card form. MimicProof [cannot read it yet](../../README.md#what-works-today-and-what-does-not) |
+| `Some areas cannot be read: iframe` | The page has a part that comes from somewhere else, such as a card form. If what you look for is in there, MimicProof [cannot read it yet](../../README.md#what-works-today-and-what-does-not) |
 
 ### Only the look of the app changed
 
@@ -111,29 +172,25 @@ Sometimes the app is fine, but its words look a little different, and you have t
 |---|---|
 | "Saved" became "Saved!" | Yes |
 | "Orders" became "Orders (3)" | Usually |
-| "Pay" became "PAY" on the screen, even if only the style changed | Yes |
+| "Pay" became "PAY" on the screen | Not if only the style changed. Then `Pay` and `PAY` both work. If the app itself now has "PAY", yes |
 | "Pay" became "🔒 Pay" | Usually, if you check it with `visible` or write `role` and `name`. If the step is `tap: Pay`, only when the lock was typed into the name of the button |
-| A button got a picture that is not an emoji | Not if the step is `tap: Pay`. With `visible`, or with `role` and `name`, a few kinds of pictures count as part of the text |
+| A button got a picture that is not an emoji | Not if the step is `tap: Pay`. With `visible`, or with `role` and `name`, only if the picture comes from an icon font. Then it counts as part of the text |
 
-**Copy the words from the failure message.** It shows the text as MimicProof reads it. If you see a small box there, or a word that is not on the screen, such as `lock Pay`, that is the picture. Use the [ID](your-own-site.md#how-to-say-which-element-you-mean) instead.
+**Copy the words from the report.** It shows the text as MimicProof reads it. If you see a small box there, or a word that is not on the screen, such as `lock Pay`, that is the picture. Use the [ID](your-own-site.md#how-to-say-which-element-you-mean) instead.
 
 MimicProof is strict here on purpose. If `visible: Paid` also accepted "Not paid" or "❌ Paid", the test would pass on a wrong screen.
 
 ## 5. Send it to a developer
 
-There is no report file yet, so send these three:
+Send the report. The picture, the steps and the full message are all in that one file, and the developer does not need MimicProof to open it. Add the test file if they do not have it.
 
-1. Everything the terminal printed for this test
-2. The screenshot, from the `.mimicproof` folder next to `mimicproof.config.yaml`
-3. The test file
+**Look through the report before you send it.** The passwords that the test types are hidden in it, and so is everything you set with `env`. Anything else that was on the screen is not, such as a customer's name or address, or a new key that the app shows. It can be in the picture and in the text. Open **For developers** too, and look there. The address of your test site is also in the report. An AI tool that opens the report [can read all of this too](ai-tool.md#what-this-does-not-cover-yet).
 
-Passwords you set with `env` are hidden in the output and in the screenshot. Anything else on the page is not, such as a customer's name or address. Look at the picture before you send it.
-
-**The next run can replace the screenshot**, so send the copy you made at the start. Tests with the same `name` also share one picture. Give every test its own name.
+**Known problem: in rare cases, a part of a password can be left in the report.** When the browser or your app has shortened a text, a part of the password may be left in it, or even almost all of it, such as `practice-S…`. MimicProof does not always notice that. The part can be anywhere in the report: in the lines at the top, in the picture, in the notes, under **Errors the app reported** and under **For developers**. If you see a part of a password or a key, do not send the report. Tell the developer about the error in your own words. The same text is in the terminal and in the file from `--junit`, and an AI tool can get it if you have allowed all text.
 
 ## A pass can have notes too
 
-`PASS` covers what the test checks, and nothing else. Read the lines that start with `NOTE`. This one matters most:
+`PASS` covers what the test checks, and nothing else. Read the lines that start with `NOTE`. In the report, such a test says `1 thing not confirmed` next to its name. Click it to read the note. This one matters most:
 
 ```text
   NOTE  Everything checked after "Tap Help" was already true before it, so this run cannot tell whether it worked. Check something that it changes
@@ -147,4 +204,37 @@ Another one is about text that did not stay:
   NOTE  text="Welcome back" was on the screen when it was checked, but it went away while watching for the next check. A message may do that by itself, but it may also have been removed together with something else. If it should stay, check it once more after that
 ```
 
-If it is a message that goes away by itself, you can ignore this note. If it should have stayed, add the same `expect` once more after the `notVisible`.
+What to do depends on [what went away](#a-message-or-something-the-app-should-keep).
+
+Some fields turn what you type into tags, such as the people you invite. This note is about those:
+
+```text
+  NOTE  field "Tags": the app took the text out of the field, but nothing new on the screen shows it the way it was typed
+```
+
+The page shows something else for what you typed, such as a name, a number or a picture, so MimicProof cannot tell whether the right thing was added. Look at the page yourself once. Then check something that proves it, such as that name or the new number.
+
+### A message, or something the app should keep?
+
+Some text goes away while the test is still watching. MimicProof cannot always tell whether that is right:
+
+- **A message goes away by itself**, such as "Added to cart". So does a line like "Uploading..." when the upload is done. That is fine, and you can ignore the note. To get rid of it, check only what stays at the end, such as "b.pdf is ready".
+- **Something the app should keep must stay**, such as a comment you just posted, or what is in the cart. If it goes away, the app lost it. Report it. To make the test fail until this is fixed, add the same `expect` once more after the `notVisible`.
+
+**The test passes in both cases**, unless the whole page goes blank. At most you get the note above, and you cannot count on it:
+
+- The text has to go away during a later check, such as a `notVisible`. If the test ends right after you checked the comment, or goes on with the next tap, there may be no note.
+- Even during a later check, there may be no note if it was the first comment on the page, or if nothing else came up together with it, such as a name or a date.
+
+So if something has to stay, **open the page again and check it there.** The test then fails if the app has lost it:
+
+```yaml
+  - tap: Send
+  - expect: { visible: Thank you }
+  - open
+  - expect: { visible: Thank you }
+```
+
+If it fails and there is also a note that starts with `Stopped waiting for`, the page may have been opened too soon. Add `- expect: { notVisible: Could not send }` before the `open`, which gives the app time until the limit.
+
+[Did it really save?](your-own-site.md#did-it-really-save) shows whole tests like this, and how to keep yesterday's comment from making today's test pass or fail.

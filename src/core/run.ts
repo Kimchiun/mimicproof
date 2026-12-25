@@ -1,23 +1,35 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { say } from '../i18n/index.ts';
-import { App, isKnown } from './engine.ts';
-import { NotTested, ToolError, UsageError } from './errors.ts';
-import type { AppTarget, DeviceEvent, Driver } from './types.ts';
+import { App, StepFailure, answering, isKnown, type Condition } from './engine.ts';
+import { Asked, EnvironmentError, NotTested, OpenFailure, ToolError, UsageError } from './errors.ts';
+import type { AppTarget, DeviceEvent, Driver, Snapshot, UiNode } from './types.ts';
 import type { Step } from './flow.ts';
+import { REFUSED } from './traffic.ts';
 
-export interface StepResult { title: string; /** The file and line where the step is written. */ file?: string; line?: number; ms: number; error?: string }
-export interface RunResult { name: string; /** blocked: the app could not be checked because of the environment, the test file or the tool. */ status: 'passed' | 'failed' | 'blocked'; steps: StepResult[]; /** Every step finished, but these are reasons why it cannot be called a pass. */ flaws: string[]; notes: string[]; /** Time spent watching after the checks already held. */ watchedMs: number; /** Time spent waiting before tapping the same button again. */ againMs: number; events: DeviceEvent[]; screenshot?: string }
-export interface RunOptions { timeoutMs: number; outDir: string; onStep?(s: StepResult): void }
+/** What stopped a step. app: a condition was not met, open: the app did not open, code: the test's own code threw an error. The others kept the app from being checked. server: it answered that it is not there right now, with this status. detail: what was seen on the screen. */
+export interface Stop { why: 'app' | 'open' | 'code' | 'server' | 'environment' | 'test' | 'tool'; condition?: Condition; detail?: string; status?: number }
+/** late: it came after the last action of the test had begun. asCut: the message with a piece of a secret in it that is hidden in message. An AI tool gets neither, see withoutTorn. */
+export interface RunEvent extends DeviceEvent { late: boolean; asCut?: string }
+export interface StepResult { title: string; /** The file and line where the step is written. */ file?: string; line?: number; /** When it started. */ at: number; ms: number; error?: string; stop?: Stop; /** The windows that were closed on the way, because the config file says so. */ closed?: string[] }
+export interface RunResult { name: string; /** blocked: the app could not be checked because of the environment, the test file or the tool. */ status: 'passed' | 'failed' | 'blocked'; steps: StepResult[]; /** Every step finished, but these are reasons why it cannot be called a pass. */ flaws: string[]; notes: string[]; /** Time spent watching after the checks already held. */ watchedMs: number; /** Time spent waiting before tapping the same button again. */ againMs: number; /** Errors of the app. */ events: RunEvent[]; /** Requests that the server turned down. That may be right, as with a wrong password, so they are not errors. */ refused: RunEvent[]; /** The alert and confirm dialogs of the app. */ dialogs: RunEvent[]; /** The last element that was tapped, as messages write it. */ tapped?: string; /** The screen at the failure, as it was last read. */ screen?: Snapshot; /** What the app was opened with last. */ params?: Record<string, string>; screenshot?: string; /** The same screenshot. A test with the same name may replace the file. */ picture?: Uint8Array; /** Hides the secrets used up to the end of this test. */ redact(s: string): string }
+export interface RunOptions { timeoutMs: number; outDir: string; /** Values to hide besides those of this test, such as the ones that a later test will type. */ secrets?: readonly string[]; onStep?(s: StepResult): void }
+
+/** The server, or the one in front of it, says that the app is not there right now. */
+const DOWN = new Set([502, 503, 504]);
 
 /** After the tool stops, how long to wait for news that the page has crashed. */
 const CRASH_MS = 100;
 /** The call stack of a tool error is of no use to the user. Only the first line is shown. */
 const words = (e: unknown) => (e instanceof ToolError ? e.message.split('\n')[0]! : isKnown(e) ? (e as Error).message : e instanceof Error ? `${e.name}: ${e.message}` : String(e));
 
+const stopOf = (e: unknown, broken: boolean, redact: (s: string) => string): Stop =>
+  e instanceof StepFailure ? { why: 'app', condition: e.condition, detail: redact(e.detail) }
+  : { why: e instanceof OpenFailure ? 'open' : e instanceof EnvironmentError ? 'environment' : e instanceof NotTested ? 'test' : broken ? 'tool' : 'code' };
+
 export async function runSteps(name: string, steps: Step[], target: AppTarget, driver: Driver, options: RunOptions): Promise<RunResult> {
-  const app = new App(driver, target, options.timeoutMs), firstEvent = driver.events().length;
-  const result: RunResult = { name, status: 'passed', steps: [], flaws: [], notes: [], watchedMs: 0, againMs: 0, events: [] }, m = say().run;
+  const app = new App(driver, target, options.timeoutMs, undefined, [...options.secrets ?? [], ...steps.flatMap((s) => s.secret ?? [])]), firstEvent = driver.events().length;
+  const result: RunResult = { name, status: 'passed', steps: [], flaws: [], notes: [], watchedMs: 0, againMs: 0, events: [], refused: [], dialogs: [], redact: (s) => app.redact(s) }, m = say().run;
   // Nobody handles the failure of a step without await. If it is not handled here, the program stops after printing a pass.
   const lost: unknown[] = [], hear = (e: unknown) => { lost.push(e); };
   process.on('unhandledRejection', hear);
@@ -28,7 +40,7 @@ export async function runSteps(name: string, steps: Step[], target: AppTarget, d
   const held: StepResult[] = [], show = () => { for (const r of held.splice(0)) options.onStep?.(r); };
   for (const [i, s] of steps.entries()) {
     app.detail = undefined;
-    const t = performance.now(), r: StepResult = { title: s.title, file: s.file, line: s.line, ms: 0 };
+    const t = performance.now(), r: StepResult = { title: s.title, file: s.file, line: s.line, at: Date.now(), ms: 0 };
     let caught: unknown;
     try {
       await s.run(app);
@@ -39,44 +51,69 @@ export async function runSteps(name: string, steps: Step[], target: AppTarget, d
     } catch (e) {
       caught = e;
       const broken = e instanceof ToolError || (!s.code && !isKnown(e));
-      r.error = app.redact(broken ? m.toolError(words(e)) : isKnown(e) ? (e as Error).message : words(e));
+      r.error = app.tell(broken ? m.toolError(words(e)) : isKnown(e) ? (e as Error).message : words(e));
+      r.stop = stopOf(e, broken, (s) => app.tell(s));
       // If the app reported an error first or the page crashed, the app may be what stopped the tool.
       if (broken) await new Promise((done) => setTimeout(done, CRASH_MS));
-      const upset = broken && driver.events().slice(firstEvent).some((e) => e.level === 'error');
-      result.status = e instanceof NotTested || (broken && !upset) ? 'blocked' : 'failed';
+      const upset = broken && driver.events().slice(firstEvent).some((e) => e.level === 'error' && !REFUSED.has(e.status!));
+      // A question that the test does not expect may be new in the app, so that is not only about the test.
+      result.status = (e instanceof NotTested && !(e instanceof Asked)) || (broken && !upset) ? 'blocked' : 'failed';
+      // The app has never opened, and its server says why. What this test expects of the app was not checked then.
+      const page = driver.opened?.() === false && e instanceof StepFailure ? driver.events().slice(firstEvent).findLast((e) => e.page) : undefined;
+      if (page && DOWN.has(page.status!)) {
+        result.status = 'blocked';
+        r.error = `${app.redact(m.down(page.message))}\n${r.error}`;
+        r.stop = { why: 'server', status: page.status };
+      }
     }
-    r.title = app.redact(app.detail === undefined ? s.title : `${s.title} ← ${app.detail}`);
+    r.title = app.tell(app.detail === undefined ? s.title : `${s.title} ← ${app.detail}`);
     r.ms = Math.round(performance.now() - t);
+    if (app.closed.length) r.closed = app.closed.splice(0).map((c) => app.redact(c));
     const { short } = app;
-    if (owing && caught === owing.error) owing.step.error = r.error; // This step never started. It was the typing step before it that failed.
+    if (owing && caught === owing.error) Object.assign(owing.step, { error: r.error, stop: r.stop }); // This step never started. It was the typing step before it that failed.
     else { result.steps.push(r); held.push(r); }
     if (r.error === undefined && short && !s.code) {
       if (owing?.error !== short.error) owing = { step: r, error: short.error };
       if (i < steps.length - 1) continue;
-      owing.step.error = app.redact(short.error.message);
+      Object.assign(owing.step, { error: app.tell(short.error.message), stop: stopOf(short.error, false, (s) => app.tell(s)) });
       result.status = 'failed';
       app.short = undefined;
     }
     show();
     if (result.status === 'passed') continue;
-    const png = await app.screenshot().catch((e: Error) => { app.notes.push(say().run.noScreenshot(e.message.split('\n')[0]!)); return undefined; });
+    // Nobody can take a picture of a page that waits for an answer.
+    const png = driver.asks?.open() !== undefined ? undefined : await app.screenshot().catch((e: Error) => { app.notes.push(say().run.noScreenshot(e.message.split('\n')[0]!)); return undefined; });
     if (png) {
       await mkdir(options.outDir, { recursive: true });
-      await writeFile(result.screenshot = shot, png);
+      await writeFile(result.screenshot = shot, result.picture = png);
     }
     break;
   }
   process.off('unhandledRejection', hear);
-  app.finish();
+  const { acted, params } = app;
+  const cleaned = (n: UiNode) => Object.fromEntries(Object.entries(n).map(([k, v]) => [k, typeof v === 'string' && k !== 'id' && k !== 'parent' ? app.redact(v) : v])) as unknown as UiNode;
+  if (app['pressed'] !== undefined) result.tapped = app.redact(app['pressed']);
+  if (result.status !== 'passed' && app.screen) result.screen = { ...app.screen, nodes: app.screen.nodes.map(cleaned), unfinished: app.screen.unfinished?.map((u) => app.redact(u)) };
+  const asked = driver.asks?.open();
+  if (asked !== undefined) {
+    if (result.status === 'passed') app.flaws.push(m.leftAsking(asked, answering(asked)));
+    // Otherwise the next test would find the page standing still.
+    await driver.asks!.answer(false);
+  }
+  app.finish(result.status === 'failed');
   // Something that could not be confirmed is not a pass.
   if (result.status === 'passed' && !app.checks) app.flaws.push(m.noChecks);
   else if (result.status === 'passed' && !app.proven) app.flaws.push(m.unproven(app.notes[0] ?? ''));
-  result.flaws = [...new Set(app.flaws.map((f) => app.redact(f)))];
+  result.flaws = [...new Set(app.flaws.map((f) => app.tell(f)))];
   if (result.status === 'passed' && result.flaws.length) result.status = 'failed';
   result.watchedMs = Math.round(app.watchedMs);
   result.againMs = Math.round(app.againMs);
-  const events = driver.events().slice(firstEvent).map((e) => ({ ...e, message: app.redact(e.message) }));
-  result.events = events.filter((e) => e.level === 'error');
-  result.notes = [...new Set([...app.notes.map((n) => app.redact(n)), ...events.filter((e) => e.level === 'info').map((e) => e.message)])];
+  if (params) result.params = Object.fromEntries(Object.entries(params).map(([k, v]) => [k, app.redact(v)]));
+  const spoken = (e: DeviceEvent) => { const asCut = app.redact(e.message), message = e.level === 'error' && e.source === 'app' ? app.redactEvent(e) : asCut; return { message, ...(message !== asCut && { asCut }) }; };
+  const events = driver.events().slice(firstEvent).map((e, i): RunEvent => ({ ...e, ...spoken(e), ...(e.dialog !== undefined && { dialog: app.redact(e.dialog) }), late: firstEvent + i >= acted }));
+  result.events = events.filter((e) => e.level === 'error' && !REFUSED.has(e.status!) && !(e.usual && result.status === 'passed'));
+  result.refused = events.filter((e) => REFUSED.has(e.status!));
+  result.dialogs = events.filter((e) => e.dialog !== undefined);
+  result.notes = [...new Set([...app.notes.map((n) => app.tell(n)), ...events.filter((e) => e.level === 'info' && !e.usual).map((e) => e.message)])];
   return result;
 }

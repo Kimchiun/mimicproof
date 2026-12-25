@@ -211,13 +211,13 @@ test('When a picture off the screen does not fill its box, it is not called a co
 
 test('Does not call text visible from the gradient alone when only its corner shows through', async () => {
   const deco = lid('background-image:linear-gradient(200deg,transparent,#fff 20%);background-color:rgba(255,255,255,.7)');
-  // This text has no strokes in the see-through corner.
-  const page = `<div style="position:relative;display:inline-block;margin:20px"><h1 style="margin:0;font:24px Arial">주문 완료</h1>${deco}</div>`, done = { visible: { text: '주문 완료' } };
+  // The see-through corner is above the underscores, so there are no strokes in it, whatever the font.
+  const page = `<div style="position:relative;display:inline-block;margin:20px"><h1 style="margin:0;font:24px Arial">주문 완료 ____</h1>${deco}</div>`, done = { visible: { text: '주문 완료 ____' } };
   await failsWith((await web.show(page, 400)).expect(done), 'visible', /덮/);
   const app = await web.show(`<div style="height:3000px"></div>${page}<div style="height:3000px"></div>`, 1_500);
   await app.expect(done);
   assert.equal(app.notes.length, 1);
-  await app.scrollTo({ text: '주문 완료' });
+  await app.scrollTo({ text: '주문 완료 ____' });
   await failsWith(app.expect(done), 'visible', /덮/);
 });
 
@@ -292,15 +292,15 @@ for (const [what, html, start, first, last] of [
 });
 
 test('Checking a screen that snaps to steps does not move it to another step', async () => {
-  const app = await web.show(`<style>body{margin:0;font:16px Arial}html{scroll-snap-type:y mandatory}.row{height:150px;scroll-snap-align:start}</style><input aria-label="검색" style="margin-top:60px">${Array.from({ length: 30 }, (_, i) => `<div class="row">줄 ${i}번</div>`).join('')}`, 600);
-  await app.swipe('up');
-  await app.type({ name: '검색' }, 'ab');
+  // It rests between two steps, because each step is taller than the screen.
+  const app = await web.show(`<style>body{margin:0;font:16px Arial}html{scroll-snap-type:y proximity}.row{height:900px;scroll-snap-align:start}</style>${Array.from({ length: 30 }, (_, i) => `<div class="row">줄 ${i}번</div>`).join('')}`, 1_600);
+  await web.inPage('scrollTo(0,400)');
   await rest();
-  const at = await web.inPage('scrollY');
-  assert.ok(await web.inPage('scrollY % 150 !== 81 && scrollY > 0'), `It must rest between two steps: ${at}`);
+  assert.equal(await web.inPage('scrollY'), 400);
+  await web.inPage("addEventListener('scroll',()=>S.moved=(S.moved??0)+1)");
   await app.expect({ visible: { text: '줄 25번' } });
   await rest();
-  assert.equal(await web.inPage('scrollY'), at);
+  assert.deepEqual(await web.inPage('[scrollY, S.moved ?? 0]'), [400, 0]);
 });
 
 test('Checking a picture carousel does not tell the app that it was turned', async () => {

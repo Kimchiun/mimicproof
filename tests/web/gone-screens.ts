@@ -20,6 +20,7 @@ const bug: C[] = [
   ['a placeholder is visible', '', `<p><input aria-label=q placeholder="검색어를 입력하세요"></p>`, '검색어를 입력하세요', 'fail'],
   ['a submit button is left', `<input type=submit value=결제하기>`, `<input type=submit value=결제하기>`, '결제하기', 'fail'],
 ];
+const todo = (...a: string[]) => `<h2>할 일</h2><ul>${a.map((t) => `<li>${t} <button>열기</button></li>`).join('')}</ul>`;
 const li = (...a: string[]) => `<ul>${a.map((t) => `<li>${t} <button>삭제</button></li>`).join('')}</ul>`;
 const good: C[] = [
   ['OK: no error', '', '', E, 'pass'], ['OK: deleted', li('사과', '바나나'), li('바나나'), '사과', 'pass'],
@@ -64,7 +65,7 @@ const more: M[] = [
   ...day2('activity with the name in bold', '<p><b>사과</b>를 뺐습니다</p>', 'pass'), ...day2('activity, a sentence', '<p>사과를 뺐습니다</p>', 'pass'), ...day2('activity with the name as a link', '<p><a href=#>Apple</a> was removed from your cart.</p>', 'note', 'Apple', li('Apple', 'Pear'), li('Pear')),
   ...day2('a comment by someone else', '<p>감사합니다. 잘 쓰고 있어요.</p>', 'note', '감사합니다', li('감사합니다'), '<p>내 댓글이 없습니다</p>'), ...day2('Thanks! This helped.', '<p>Thanks! This helped.</p>', 'note', 'Thanks', li('Thanks'), '<p>No comments</p>'), ...day2('a category, "Boots 12"', '<p>장화 <span>12</span></p>', 'note', '장화', li('장화'), '<p>비었습니다</p>'),
   ...note('the name in bold', '<div><b>사과</b>를 삭제했습니다</div>', '사과를 삭제했습니다', undefined, undefined, undefined, 'pass'), ...note('the name as a link', '<div><a href=#>Apple</a> was removed from your cart.</div>', 'Apple was removed from your cart.', 'Apple', li('Apple', '배'), left),
-  ...note('two lines', '<div>사과<br>장바구니에서 뺐습니다</div>', '장바구니에서 뺐습니다'), ...note('the name and the state apart', '<div><b>사과</b> <span>삭제됨</span></div>', '사과 삭제됨', undefined, undefined, undefined, 'fail'), ...note('an undo button', '<div>사과 삭제됨 <button>되돌리기</button></div>', '사과 삭제됨', undefined, undefined, undefined, 'pass'),
+  ...note('two lines', '<div>사과<br>장바구니에서 뺐습니다</div>', '장바구니에서 뺐습니다'), ...note('the name and the state apart', '<div><b>사과</b> <span>삭제됨</span></div>', '사과 삭제됨'), ...note('an undo button', '<div>사과 삭제됨 <button>되돌리기</button></div>', '사과 삭제됨', undefined, undefined, undefined, 'pass'),
   { n: 'A Delete window is closed, with a trash icon drawn as text', s: [`<p>Apple <button><span aria-hidden=true>delete</span></button></p><h2>Delete</h2><p>Sure?</p>`, `<p>Apple <button><span aria-hidden=true>delete</span></button></p>`], x: 'Delete', want: 'note' },
   { n: 'Bug: a Delete window does not close', s: [`<p>Apple <button><span aria-hidden=true>delete</span></button></p><h2>Delete</h2>`, `<p>Apple <button><span aria-hidden=true>delete</span></button></p><h2>Delete</h2>`], x: 'Delete', want: 'fail' },
   { n: '"Pending" becomes "0 pending"', s: ['<p>Pending</p>', '<p>0 <span>pending</span></p>'], x: 'Pending', want: 'note' }, { n: 'The error goes away and a placeholder with the same words shows again', s: ['<input value=x placeholder="이메일을 입력하세요"><p>이메일을 입력하세요</p>', '<input placeholder="이메일을 입력하세요">'], x: '이메일을 입력하세요', want: 'pass' },
@@ -123,7 +124,7 @@ const more: M[] = [
   { n: 'Closed window. Bug: a row whose name is one element', s: ['<ul><li><span>사과</span> <button>삭제</button></li><li><span>배</span> <button>삭제</button></li></ul>', '<ul><li><span>사과</span> <button>삭제</button></li><li><span>배</span> <button>삭제</button></li></ul><div style="position:fixed;inset:0;background:rgba(0,0,0,.4)"><div style="margin:40px auto;width:300px;background:#fff"><h3>사과</h3><button>삭제</button> <button>취소</button></div></div>', '<ul><li><span>사과</span> <button>삭제</button></li><li><span>배</span> <button>삭제</button></li></ul>'], x: '사과', want: 'fail' },
   { n: 'Closed window. Bug: with recently viewed items', s: ['<ul><li>사과 <button>삭제</button></li><li>배 <button>삭제</button></li></ul><h3>최근 본 상품</h3><p><a href=#>사과</a></p>', '<ul><li>사과 <button>삭제</button></li><li>배 <button>삭제</button></li></ul><h3>최근 본 상품</h3><p><a href=#>사과</a></p><div style="position:fixed;inset:0;background:rgba(0,0,0,.4)"><div style="margin:40px auto;width:300px;background:#fff"><h3>사과</h3><button>삭제</button> <button>취소</button></div></div>', '<ul><li>사과 <button>삭제</button></li><li>배 <button>삭제</button></li></ul><h3>최근 본 상품</h3><p><a href=#>사과</a></p>'], x: '사과', want: 'fail' },
   { n: 'Closed window. Bug: the row added this time is left', s: ['<ul><li>배 <button>삭제</button></li></ul><h3>최근 본 상품</h3><p><a href=#>사과</a></p>', '<ul><li>사과 <button>삭제</button></li><li>배 <button>삭제</button></li></ul><h3>최근 본 상품</h3><p><a href=#>사과</a></p>', '<ul><li>사과 <button>삭제</button></li><li>배 <button>삭제</button></li></ul><h3>최근 본 상품</h3><p><a href=#>사과</a></p><div style="position:fixed;inset:0;background:rgba(0,0,0,.4)"><div style="margin:40px auto;width:300px;background:#fff"><h3>사과</h3><button>삭제</button> <button>취소</button></div></div>', '<ul><li>사과 <button>삭제</button></li><li>배 <button>삭제</button></li></ul><h3>최근 본 상품</h3><p><a href=#>사과</a></p>'], x: '사과', want: 'fail' },
-  { n: 'Closed window. Bug: an "Added" message on top goes away', s: ['<ul><li>배 <button>삭제</button></li></ul>', '<ul><li>사과 <button>삭제</button></li><li>배 <button>삭제</button></li></ul><div style="position:absolute;left:0;top:60px;z-index:5;width:300px;background:#fff"><b>사과</b> <span>담음</span></div>', '<ul><li>사과 <button>삭제</button></li><li>배 <button>삭제</button></li></ul>'], x: '사과', want: 'fail' },
+  { n: 'Closed window. Bug: an "Added" message on top goes away', s: ['<ul><li>배 <button>삭제</button></li></ul>', '<ul><li>사과 <button>삭제</button></li><li>배 <button>삭제</button></li></ul><div style="position:absolute;left:0;top:170px;z-index:5;width:300px;background:#fff"><b>사과</b> <span>담음</span></div>', '<ul><li>사과 <button>삭제</button></li><li>배 <button>삭제</button></li></ul>'], x: '사과', want: 'fail' },
   { n: 'Closed window. Bug: a one-block row, the window is titled with the name', s: ['<ul><li>사과 1,000원 <button>삭제</button></li><li>배 1,000원 <button>삭제</button></li></ul>', '<ul><li>사과 1,000원 <button>삭제</button></li><li>배 1,000원 <button>삭제</button></li></ul><div style="position:fixed;inset:0;background:rgba(0,0,0,.4)"><div style="margin:40px auto;width:300px;background:#fff"><h3>사과</h3><button>삭제</button> <button>취소</button></div></div>', '<ul><li>사과 1,000원 <button>삭제</button></li><li>배 1,000원 <button>삭제</button></li></ul>'], x: '사과', want: 'note' },
   { n: 'Closed window. Bug: the whole one-block row is written', s: ['<ul><li>사과 1,000원 <button>삭제</button></li><li>배 1,000원 <button>삭제</button></li></ul>', '<ul><li>사과 1,000원 <button>삭제</button></li><li>배 1,000원 <button>삭제</button></li></ul><div style="position:fixed;inset:0;background:rgba(0,0,0,.4)"><div style="margin:40px auto;width:300px;background:#fff"><h3>사과 1,000원</h3><button>삭제</button> <button>취소</button></div></div>', '<ul><li>사과 1,000원 <button>삭제</button></li><li>배 1,000원 <button>삭제</button></li></ul>'], x: '사과 1,000원', want: 'fail' },
   { n: 'Closed window. OK, deleted in the window, checked together with a message with the name in bold', s: ['<ul><li>사과 <button>삭제</button></li><li>배 <button>삭제</button></li></ul>', '<ul><li>사과 <button>삭제</button></li><li>배 <button>삭제</button></li></ul><div style="position:fixed;inset:0;background:rgba(0,0,0,.4)"><div style="margin:40px auto;width:300px;background:#fff"><h3>사과</h3><button>삭제</button> <button>취소</button></div></div>', '<ul><li>배 <button>삭제</button></li></ul><p><b>사과</b>를 뺐습니다</p>'], x: '사과', want: 'pass', v: ['사과를 뺐습니다'] },
@@ -166,9 +167,78 @@ const more: M[] = [
   { n: 'OK, deleted on a detail screen with a fixed header, then back to the list', s: ['<div style="position:fixed;top:60px;left:0"><h2>사과</h2></div><p>설명</p><p>3,000원</p>', li('배', '감') + '<h3>최근 본 상품</h3><p>사과 <span>3,000원</span></p>'], x: '사과', want: 'note' },
   { n: 'Closed window. Bug: an "Added" message fixed in the corner goes away', s: [left, del + '<div style="position:fixed;right:0;bottom:0;width:200px"><b>사과</b> <span>담음</span></div>', del], x: '사과', want: 'fail' },
   { n: 'Closed window. Limit (a bug but only a note): a question right below the row, covering no text', s: [del, del + '<div style="position:absolute;left:600px"><h3>사과</h3><button>지우기</button></div>', del], x: '사과', want: 'note' },
-  { n: 'Closed window. Limit (a bug but only a note): the question has a screen of its own', s: ['<h2>장바구니</h2>' + del, '<h2>사과</h2><p>정말 지울까요?</p><button>삭제</button>', '<h2>장바구니</h2>' + del], x: '사과', want: 'note' },
+  { n: 'Closed window. Bug: the question has a screen of its own, and the row is left', s: ['<h2>장바구니</h2>' + del, '<h2>사과</h2><p>정말 지울까요?</p><button>삭제</button>', '<h2>장바구니</h2>' + del], x: '사과', want: 'fail' },
+  // The details open in a window that takes the place of the list, as on phones.
+  ...(['role=dialog', 'style="position:fixed;inset:0;background:#fff"'] as const).flatMap((how): M[] => {
+    const all = todo('우유 사기', '빨래'), open = `<div ${how}><h3>우유 사기</h3><p>오늘까지</p><button>삭제</button></div>`, back = '<h2>할 일</h2><ul><li>우유 사기 <button>되돌리기</button></li><li>빨래 <button>열기</button></li></ul>', sure = ask('role=alertdialog', '<p>정말 지울까요?</p>'), x = '우유 사기', kind = how.slice(0, 5) === 'role=' ? 'a dialog' : 'a fixed box';
+    return [
+      { n: `Details instead of the list, in ${kind}. OK, the list has a line to undo it`, s: [all, open, back], x, want: 'note' },
+      { n: `Details instead of the list, in ${kind}. OK, the line to undo it is checked as visible too`, s: [all, open, back], x, v: ['우유 사기 되돌리기'], want: 'pass' },
+      { n: `Details instead of the list, in ${kind}. OK, deleted`, s: [all, open, todo('빨래')], x, want: 'pass' },
+      { n: `Details instead of the list, in ${kind}. OK, a question in between`, s: [all, open, open + sure, back], x, want: 'note' },
+      { n: `Details instead of the list, in ${kind}. Bug: the row is left`, s: [all, open, all], x, want: 'fail' },
+      { n: `Details instead of the list, in ${kind}. Bug: the row is left, a question in between`, s: [all, open, open + sure, all], x, want: 'fail' },
+      { n: `Details instead of the list, in ${kind}. Bug: the row is left, opened from another page`, s: ['<h2>추천</h2><p>우유 사기</p><p>오늘의 특가</p>', open, all], x, want: 'fail' },
+    ];
+  }),
+  // Only the name is bold, but the rest of the sentence is wrapped too.
+  ...([['was removed', ' was removed', 'Apple'], ['removed from your cart', ' removed from your cart.', 'Apple'], ['is no longer in your cart', ' is no longer in your cart', 'Apple'], ['Korean, "deleted"', ' 삭제됨', '사과'], ['Korean, a sentence', ' 상품을 뺐습니다', '사과'], ['Korean, both endings with a slash', '을/를 뺐습니다', '사과'], ['Korean, a person', '님</span><span>을 내보냈습니다', '김하늘']] as const).map(([what, rest, x]): M => ({ n: `Sentence after a bold name. OK, ${what}`, s: [li(x, '배'), li('배') + `<p><b>${x}</b><span>${rest}</span></p>`], x, want: /^[을님]/.test(rest) ? 'pass' : 'note' })),
+  ...([['Apple', 'could not be removed'], ['Apple', 'was not removed'], ['Apple', "wasn't removed"], ['Apple', 'is still in your cart'], ['Apple', 'has failed to delete'], ['Apple', 'removed? Something went wrong'], ['사과', '삭제하지 못했습니다'], ['사과', '삭제에 실패했습니다'], ['사과', '삭제 안 됨'], ['사과', '삭제 취소됨'], ['사과', '아직 처리 중입니다'], ['사과', '1개 남았습니다']] as const).map(([x, rest]): M => ({ n: `Sentence after a bold name. Bug: ${rest}`, s: [li(x, 'Pear'), li('Pear') + `<p><b>${x}</b><span> ${rest}</span></p>`], x, want: 'fail' })),
+  ...([['Apple', 'has been removed from your cart'], ['사과', '삭제 완료'], ['사과', '주문이 취소되었습니다']] as const).map(([x, rest]): M => ({ n: `Sentence after a bold name. OK, ${rest}`, s: [li(x, 'Pear'), li('Pear') + `<p><b>${x}</b><span> ${rest}</span></p>`], x, want: 'note' })),
+  { n: 'Sentence after a bold name. Bug: the message is there, but so is the row', s: [li('<b>Apple</b>', 'Pear'), li('<b>Apple</b>', 'Pear') + '<p><b>Apple</b><span> was removed</span></p>'], x: 'Apple', want: 'fail' },
+  { n: 'Sentence after a bold name. Bug: another size of the product is left', s: [li('<b>Shirt</b><span> black</span>', '<b>Shirt</b><span> white</span>'), li('<b>Shirt</b><span> white</span>')], x: 'Shirt', want: 'fail' },
+  // The list was left for another page and is back now.
+  ...([['a page that asks', '<h2>확인</h2><h3>사과</h3><p>정말 지울까요?</p>'], ['the page after an order', '<h2>주문 완료</h2><p>사과 <span>1개</span></p>']] as const).flatMap(([what, other]): M[] => {
+    const all = '<h2>목록</h2>' + li('사과', '배'), rest = '<h2>목록</h2>' + li('배'), past = '<h3>최근 본 상품</h3><p>사과 <span>3,000원</span></p>';
+    return [
+      { n: `Back to the list from ${what}. Bug: the row is left`, s: [all, other, all], x: '사과', want: 'fail' },
+      { n: `Back to the list from ${what}. OK`, s: [all, other, rest], x: '사과', want: 'pass' },
+      { n: `Back to the list from ${what}. OK, the product is under "Recently viewed" too`, s: [all + past, other, rest + past], x: '사과', want: 'note' },
+    ];
+  }),
+  ...((): M[] => {
+    const home = '<h2>홈</h2><p>사과 주스 특가</p>', all = '<h2>장바구니</h2>' + li('사과', '배'), rest = '<h2>장바구니</h2>' + li('배'), x = '사과';
+    return [
+      { n: 'Another product on the first screen. OK, opened for the first time after removing', s: [all, rest, home], x, want: 'pass' },
+      { n: 'Another product on the first screen. OK, back there after removing', s: [home, all, rest, home], x, want: 'pass' },
+      { n: 'Another product on the first screen. Nothing was removed', s: [home, all, home], x, want: 'note' },
+      { n: 'Another product on the first screen. Bug: a row in one piece is back after it was removed', s: [all.replace('사과 ', '사과 3,000원 '), rest, all.replace('사과 ', '사과 3,000원 ')], x, want: 'note' },
+    ];
+  })(),
+  { n: 'Two windows close together. Bug: the row is left', s: [li('사과', '배'), li('사과', '배') + ['<h3>더 보기</h3><p>고치기</p>', '<h3>사과</h3><p>삭제할까요?</p>'].map((t, i) => `<div style="position:absolute;top:0;left:${i ? 0 : 300}px;width:260px;background:#fff">${t}<button>확인</button></div>`).join(''), li('사과', '배')], x: '사과', want: 'fail' },
+  { n: 'Only the title was checked. Bug: a new box starts with the same word', s: [`<h1>Cart</h1>${li('Apple', 'Pear')}`, `<h1>Cart</h1>${li('Pear')}<div>Cart<br>Apple</div>`], x: 'Apple', v: ['Cart'], want: 'note' },
+  // A question takes the place of the list and does not say which row it is about.
+  ...([['a dialog', 'role=dialog'], ['a window over everything', 'style="position:fixed;inset:0;background:#fff"'], ['another part of the page', '']] as const).flatMap(([what, attrs]): M[] => {
+    const full = li('우유 사기', '빵 사기', '청소') + '<p>모두 보기</p>', rest = li('빵 사기', '청소') + '<p>모두 보기</p>', ask = `<div ${attrs}><p>정말 지울까요?</p><button>예</button></div>`, undo = '<p>우유 사기 <button>되돌리기</button></p>', x = '우유 사기';
+    return [
+      { n: `Question instead of the list, ${what}. OK, a row to undo it comes up`, s: [full, ask, rest + undo], x, want: 'note' },
+      { n: `Question instead of the list, ${what}. OK, that row is checked as visible too`, s: [full, ask, rest + undo], x, v: ['우유 사기 되돌리기'], want: 'pass' },
+      { n: `Question instead of the list, ${what}. OK, it was the only row`, s: [li('우유 사기') + '<p>모두 보기</p>', ask, '<p>할 일이 없습니다</p><p>모두 보기</p>' + undo], x, want: 'note' },
+      { n: `Question instead of the list, ${what}. OK, it was the only row and the title stays`, s: ['<h1>할 일</h1>' + li('우유 사기'), '<h1>할 일</h1>' + ask, '<h1>할 일</h1><p>할 일이 없습니다</p>' + undo], x, want: 'note' },
+      { n: `Question instead of the list, ${what}. Bug: the only row is left`, s: ['<h1>할 일</h1>' + li('우유 사기'), '<h1>할 일</h1>' + ask, '<h1>할 일</h1>' + li('우유 사기') + undo], x, want: 'fail' },
+      { n: `Question instead of the list, ${what}. Bug: the only row was gone before, and an error names it`, s: ['<h1>할 일</h1>' + li('우유 사기'), '<h1>할 일</h1><p>할 일이 없습니다</p>', '<h1>할 일</h1><p>할 일이 없습니다</p><p>우유 사기 <button>다시 시도</button></p>'], x, want: 'fail' },
+      { n: `Question instead of the list, ${what}. Bug: the row is left`, s: [full, ask, full + undo], x, want: 'fail' },
+      { n: `Question instead of the list, ${what}. Bug: another row is removed`, s: [full, ask, li('우유 사기', '청소') + '<p>모두 보기</p>'], x, want: 'fail' },
+      { n: `Question instead of the list, ${what}. Bug: the row was never there and an error names it`, s: [rest, ask, rest + '<p>우유 사기 <button>다시 시도</button></p>'], x, want: 'fail' },
+    ];
+  }),
+  // The name and the rest of the sentence are wrapped apart.
+  ...([['a person', '김하늘', '님을 내보냈습니다'], ['an item', '사과', '를 뺐습니다'], ['a link', '사과', '가 장바구니에서 빠졌습니다'], ['both endings written', '사과', '을(를) 뺐습니다'], ['the ending in an element of its own', '사과', '를</span><span> 뺐습니다'], ['a goodbye', '김하늘', '님, 안녕히 가세요']] as const).flatMap(([what, x, rest], i): M[] => [
+    { n: `Name and ending apart, ${what}. OK, a message after removing`, s: [li(x, '배'), li('배') + `<p>${i === 2 ? `<a href=#>${x}</a>` : `<b>${x}</b>`}<span>${rest}</span></p>`], x, want: 'pass' },
+    { n: `Name and ending apart, ${what}. OK, a message after something else`, s: [li('배'), li('배') + `<p>${i === 2 ? `<a href=#>${x}</a>` : `<b>${x}</b>`}<span>${rest}</span></p>`], x, want: 'note' },
+    { n: `Name and ending apart, ${what}. OK, the message is checked as visible too`, s: [li(x, '배'), li('배') + `<p>${i === 2 ? `<a href=#>${x}</a>` : `<b>${x}</b>`}<span>${rest}</span></p>`], x, v: [x + rest.replace(/<[^>]*>/g, '')], want: 'pass' },
+  ]),
+  { n: 'Name and ending apart. A bug but only a note: nothing was removed', s: [li('배'), li('배') + '<p><b>사과</b><span>를 빼지 못했습니다</span></p>'], x: '사과', want: 'note' },
+  { n: 'Name and ending apart. Bug: a tag in front of a sentence that starts with "this"', s: [li('배'), li('배') + '<p><b>알림</b><span>이 상품은 품절입니다</span></p>'], x: '알림', want: 'fail' },
+  { n: 'Name and ending apart. Bug: a tag in front of a word that only looks like an ending', s: [li('배'), li('배') + '<p><b>오류</b><span>은 상자를 담지 못했습니다</span></p>'], x: '오류', want: 'fail' },
+  { n: 'Name and ending apart. Bug: the row is left, with a price that starts like an ending', s: [li('배') + '<p><b>사과</b><span>가격 3,000원</span></p><p>감</p>', li('배') + '<p><b>사과</b><span>가격 3,000원</span></p>'], x: '사과', want: 'fail' },
+  { n: 'Closed window. OK, a cart named only for screen readers becomes empty but stays open', s: ['', '<p>사과 <button>빼기</button></p>', '<p>담은 것이 없습니다</p>'].map((cart, i) => `<h2>사과</h2><p>맛있어요</p>${i ? `<div role=dialog aria-label=장바구니 style="position:fixed;right:0;top:0;background:#fff">${cart}</div>` : ''}`), x: '사과', want: 'note' },
   // The period in dates, numbers and abbreviations does not end a sentence.
-  ...([['a date', '2027. 1. 3.', '3'], ['the month of a date', '2027. 1. 3.', '1'], ['a number', '1. 상품을 고르세요', '1'], ['a title before a name', 'Written by Dr. Kim', 'Kim'], ['an initial', 'Written by J. Kim', 'Kim']] as const).map(([n, t, x]): M => ({ n: `Period. ${n}`, s: ['', `<p>${t}</p>`], x, want: 'note' })),
+  // A test that looks for a number must not depend on the day it runs.
+  ...([['a date', '2027. 1. 3.', '3'], ['the month of a date', '2027. 1. 3.', '1'], ['a date in Korean', '2027년 1월 3일', '3'], ['a date in English', 'Jan 3, 2027', '3'], ['a date with the day first', '3 March 2027', '3'], ['a time', '14:03 · 3:05', '3'], ['a time in Korean', '오후 3시 5분', '3'], ['a page', '1/3', '3'], ['a page in elements of its own', '<b>1</b>/<b>3</b>', '3'], ['a number of a list', '3) 주소를 적으세요', '3'], ['a step', '1. 상품을 고르세요', '1']] as const).map(([n, t, x]): M => ({ n: `Number. OK, ${n}`, s: ['', `<p>${t}</p>`], x, want: 'pass' })),
+  ...([['a number next to a date', '<p>2027. 1. 3. <b>3</b></p>'], ['a number in a cell', '<table><tr><td>수량</td><td>3</td></tr></table>'], ['a number in a badge', '<p>장바구니 <span>3</span></p>']] as const).map(([n, t]): M => ({ n: `Number. Bug: ${n}`, s: ['', t], x: '3', want: 'fail' })),
+  { n: 'Number. A word that starts like a month', s: ['', '<p>Market 3</p>'], x: '3', want: 'note' },
+  ...([['a title before a name', 'Written by Dr. Kim', 'Kim'], ['an initial', 'Written by J. Kim', 'Kim']] as const).map(([n, t, x]): M => ({ n: `Period. ${n}`, s: ['', `<p>${t}</p>`], x, want: 'note' })),
   { n: 'Period. Bug: a numbered heading is still on the screen', s: ['', '<p>1. 상품을 고르세요</p>'], x: '상품을 고르세요', want: 'fail' }, { n: 'Period. Bug: the whole row is a number', s: ['', '<p>3</p>'], x: '3', want: 'fail' },
 ];
 /** The screens in order, and the result of checking x as "not visible" on the last one. */

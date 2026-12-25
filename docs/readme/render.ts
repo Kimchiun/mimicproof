@@ -1,8 +1,10 @@
-// Draws the pictures in the README. Usage: node docs/readme/render.ts <font folder>
+// Draws the pictures in the README. Usage: node docs/readme/render.ts <font folder> <report.html>
 // The folder needs PretendardVariable.woff2 and jetbrains-mono-latin-{500,700}-normal.woff2 (both OFL-1.1). Fonts are not kept in this repository.
 // The terminal text is real output from the example shop. Run it again and paste it here when the output changes.
+// The report is the one that the last step of "Try the example shop" in the README saves.
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 
 const here = import.meta.dirname, fonts = process.argv[2]!, data = (f: string) => `data:font/woff2;base64,${readFileSync(join(fonts, f)).toString('base64')}`;
@@ -34,45 +36,47 @@ const paint = (raw: string, ...strong: string[]) => strong.reduce((t, w) => t.re
 const PASS = paint(String.raw`$ node src/cli.ts test examples/flows/order.yaml --platform web
 
 [web] A customer can order a banana
-  PASS  Open the app (1884ms)
-  PASS  Type into Email ← test@example.com (204ms)
-  PASS  Type into Password ← (hidden value) (110ms)
-  PASS  Tap Log in (66ms)
-  PASS  Check Products: visible (17ms)
-  PASS  Tap Banana (73ms)
-  PASS  Check price: text "$4.50" (5ms)
-  PASS  Tap Order (30ms)
-  PASS  Type into Recipient ← Alex Kim (43ms)
-  PASS  Type into Address ← 1 Main Street (48ms)
-  PASS  Tap Leave at the door (76ms)
-  PASS  Check checkbox Leave at the door: checked (6ms)
-  PASS  Tap Pay (56ms)
-  PASS  Check Your order is complete: visible (7ms)
+  PASS  Open the app (1067ms)
+  PASS  Type into Email ← test@example.com (248ms)
+  PASS  Type into Password ← (hidden value) (142ms)
+  PASS  Tap Log in (98ms)
+  PASS  Check Products: visible (11ms)
+  PASS  Tap Banana (209ms)
+  PASS  Check price: text "$4.50" (4ms)
+  PASS  Tap Order (28ms)
+  PASS  Type into Recipient ← Alex Kim (25ms)
+  PASS  Type into Address ← 1 Main Street (27ms)
+  PASS  Tap Leave at the door (21ms)
+  PASS  Check checkbox Leave at the door: checked (4ms)
+  PASS  Tap Pay (32ms)
+  PASS  Check Your order is complete: visible (4ms)
 
-1 test: 1 passed, 0 failed`);
+1 test: 1 passed, 0 failed
+Report: mimicproof-report\1225-0436.html`);
 // The two failures start at the step that failed. The README says so.
-const FAIL = paint(String.raw`  FAIL  Tap Pay (10031ms)
+const FAIL = paint(String.raw`  FAIL  Tap Pay (10013ms)
 
     Tap text="Pay": the element is not on the screen. Looking for: text="Pay"
       Similar elements:
-        - button name="Pay later" (424,424 432x50)
-      Last tapped: text name="Leave at the door" (424,290 432x30). No text on the screen has changed since
+        - button name="Pay later" (420,410 440x51)
       Waited 10.0s (the element is not on the screen 10.0s)
     This step is in examples\flows\order.yaml:14
 
   Screenshot: .mimicproof\A-customer-can-order-a-banana-web.png
 
-1 test: 0 passed, 1 failed`, 'the element is not on the screen.', 'name="Pay later"');
-const VEIL = paint(String.raw`  FAIL  Type into Recipient (10021ms)
+1 test: 0 passed, 1 failed
+Report: mimicproof-report\1225-0437.html`, 'the element is not on the screen.', 'name="Pay later"');
+const VEIL = paint(String.raw`  FAIL  Type into Recipient (10016ms)
 
-    Type into field "Recipient": another element is in the way. textbox id="recipient" name="Recipient" (424,142 432x46)
+    Type into field "Recipient": another element is in the way. textbox id="recipient" name="Recipient" (420,83 440x44)
       In the way: "Loading" <div id="veil">
       Waited 10.0s (another element is in the way 10.0s)
     This step is in examples\flows\order.yaml:10
 
   Screenshot: .mimicproof\A-customer-can-order-a-banana-web.png
 
-1 test: 0 passed, 1 failed`, 'another element is in the way.', '"Loading"');
+1 test: 0 passed, 1 failed
+Report: mimicproof-report\1225-0437-2.html`, 'another element is in the way.', '"Loading"');
 const term = (title: string, color: string, text: string) => `<section><header><em style="background:${color}"></em>${title}</header><pre>${text}</pre></section>`;
 const runs = `<style>${FACES}*{box-sizing:border-box;margin:0}html{background:transparent}body{width:1280px;font-family:P;display:flex;gap:20px;align-items:stretch}div{flex:1;display:flex;flex-direction:column;gap:20px}section{flex:1;background:#0f1d28;border-radius:14px;overflow:hidden;color:${W};border:1px solid #294152}body>section{flex:0 0 600px}div section{flex:1 0 auto}header{display:flex;align-items:center;gap:10px;padding:14px 20px;font-size:17px;font-weight:700;border-bottom:1px solid #20364a}em{width:12px;height:12px;border-radius:50%}pre{font:500 14.5px/1.72 J,P;padding:16px 20px 20px;white-space:pre-wrap}i{font-style:normal;font-weight:700}u,s{text-decoration:none;color:${D}}b{color:#ffd48a;font-weight:700}</style>${term('The app works', G, PASS)}<div>${term('The Pay button turned into "Pay later"', R, FAIL)}${term('The loading screen never goes away', R, VEIL)}</div>`;
 
@@ -87,4 +91,7 @@ const shoot = async (name: string, html: string, height: number) => {
 await shoot('hero-light.png', hero(THEMES.light), 400);
 await shoot('hero-dark.png', hero(THEMES.dark), 400);
 await shoot('runs.png', runs, 200);
+const report = await browser.newPage({ viewport: { width: 1100, height: 776 }, deviceScaleFactor: 2, colorScheme: 'light' });
+await report.goto(pathToFileURL(resolve(process.argv[3]!)).href);
+await report.screenshot({ path: join(here, 'report.png') });
 await browser.close();

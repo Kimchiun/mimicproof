@@ -1,4 +1,6 @@
+import { DATE, ENDING, saysDone, ties } from '../i18n/ko.ts';
 import { plain, reads } from './alike.ts';
+import { ROW } from './rows.ts';
 import type { Snapshot, UiNode } from './types.ts';
 
 /*
@@ -18,12 +20,14 @@ export interface Count { alone: Tally; word: Tally }
 /** The screen right before an action, or the screen now. */
 export interface Screen {
   raws: readonly string[];
+  /** For each line, its place in the page (UiNode.spot). */
+  spots?: readonly (number | undefined)[];
   /** Windows, menus and messages that float above the rest. Missing if there are none. */
   windows?: readonly Window[];
   /** For each line, the windows it is in. */
   within?: readonly (readonly Window[])[];
 }
-export interface Window { id: string; kind: UiNode['float']; /** The lines inside. Buttons are left out, since every window has them. */ lines: readonly string[]; /** The lines it covers. */ covers: readonly string[] }
+export interface Window { id: string; kind: UiNode['float']; /** The name given to it for screen readers. */ name?: string; /** The lines inside. Buttons are left out, since every window has them. */ lines: readonly string[]; /** The lines it covers. */ covers: readonly string[] }
 
 const letter = /[\p{L}\p{N}]/u, digit = /\p{N}/u, ender = /[.!?。]/;
 /** Text that ends with a period without ending a sentence: "Dr. Kim", "J. Kim". */
@@ -71,18 +75,30 @@ export function whereIn(raw: string, words: string): 'alone' | 'word' | 'none' {
     // A sentence only ends if a space follows the mark. The 5 in "1.5" does not start a sentence.
     // Neither does the 3 in the date "1. 3." or the Kim in "Dr. Kim".
     const head = text.slice(0, l), begun = ender.test(text[l - 1] ?? '') && text[l] === ' ' && !(head.endsWith('.') && (short.test(head) || (digit.test(first) && /\p{N}\.$/u.test(head))));
+    // "<b>Kim</b><span>님을 내보냈습니다</span>" is one sentence, in whatever way its parts are drawn.
+    const tied = edges.has(end) && ties(want, text.slice(end));
     const left = l === 0 || begun || (crossed(l, at) && !number(text[l - 1]!, first));
     while (r < text.length && /[.!?。~]/.test(text[r]!)) r++;
     // The 1 in "1. Choose a product" is a number in a list, not a sentence.
     const ended = r > end && (r === text.length || (text[r] === ' ' && !(text[end] === '.' && (digit.test(last) || short.test(text.slice(0, end + 1))))));
     while (r < text.length && !crossed(end, r) && trail.test(text[r]!)) r++;
     const right = r === text.length || ended || (crossed(end, r) && !number(last, text[r]!));
-    if (left && right) return 'alone';
+    if (left && right && !tied) return 'alone';
+    if (tied) { found = 'word'; continue; }
     const before = text[at - 1] ?? ' ', after = text.slice(end);
     if (!letter.test(before) && !letter.test(after[0] ?? ' ') && !number(before, first) && !(digit.test(last) && /^[.,]\p{N}/u.test(after))) found = 'word';
   }
   return found;
 }
+
+const GAP = '[\\u0002\\s]*', MONTH = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?', DAY = '\\d{1,2}(?:st|nd|rd|th)?';
+/** Dates, times, page numbers such as 1/3, and the numbers of a list. */
+const CLOCK = new RegExp([
+  `\\d{4}${GAP}[./-]${GAP}\\d{1,2}(?:${GAP}[./-]${GAP}\\d{1,2})?\\.?`, `\\d{1,2}${GAP}[./-]${GAP}\\d{1,2}${GAP}[./-]${GAP}\\d{2,4}\\.?`, `\\d{1,2}${GAP}:${GAP}\\d{2}(?:${GAP}:${GAP}\\d{2})?`, DATE(GAP),
+  `\\b${MONTH}${GAP}${DAY}(?:,?${GAP}\\d{4})?`, `${DAY}${GAP}${MONTH}(?:,?${GAP}\\d{4})?`, `\\d+${GAP}/${GAP}\\d+`, `\\d+${GAP}of${GAP}\\d+`, `(?<=^|\\n)${GAP}\\d+[.)](?=[\\u0002\\s]+[^\\u0002\\s])`,
+].map((r) => `(?<![\\p{L}\\p{N},.])(?:${r})(?![\\p{L}\\p{N}])`.replace('(?<![\\p{L}\\p{N},.])(?:(?<=', '(?:(?<=')).join('|'), 'giu');
+/** Like whereIn, but a number on its own is not looked for in dates, times, page numbers and the numbers of a list. "3" would be found or not depending on the day. */
+export const stands = (raw: string, words: string): 'alone' | 'word' | 'none' => whereIn(/^\p{N}+$/u.test(words.trim()) ? raw.replace(CLOCK, 'x') : raw, words);
 
 /** The lines on the screen. For a driver that does not split lines, the innermost elements with text count as lines. */
 export function linesOf(snap: Snapshot): Line[] {
@@ -92,34 +108,42 @@ export function linesOf(snap: Snapshot): Line[] {
   return own.filter((n) => !outer.has(n.id)).map((node) => ({ node, raw: node.text! }));
 }
 
+/** The lines that the elements are in. */
+export function linesWith(snap: Snapshot, nodes: readonly UiNode[]): Line[] {
+  const all = new Map(linesOf(snap).map((l) => [l.node.id, l])), up = new Map(snap.nodes.map((n) => [n.id, n.parent]));
+  return [...new Set(nodes.map((n) => { let id: string | undefined = n.id; while (id !== undefined && !all.has(id)) id = up.get(id); return id; }))].flatMap((id) => (id === undefined ? [] : all.get(id)!));
+}
+
 const keyOf = (raw: string) => lowOf(raw).replace(/\p{N}+/gu, '0');
 /** Reads the screen as lines and records which windows each line is in. */
 export function screenOf(snap: Snapshot): Screen {
   const lines = linesOf(snap), raws = lines.map((l) => l.raw), key = new Map(lines.filter((l) => l.node.role !== 'button').map((l) => [l.node.id, keyOf(l.raw)])); // Buttons are common on other screens too.
-  const open = new Map(snap.nodes.filter((n) => n.float).map((n) => [n.id, { id: n.id, kind: n.float, lines: [] as string[], covers: (n.covers ?? []).flatMap((c) => key.get(c) ?? []) }]));
-  if (!open.size) return { raws };
+  const open = new Map(snap.nodes.filter((n) => n.float).map((n) => [n.id, { id: n.id, kind: n.float, ...(n.name !== undefined && { name: n.name }), lines: [] as string[], covers: (n.covers ?? []).flatMap((c) => key.get(c) ?? []) }]));
+  const screen = { raws, ...(lines.some((l) => l.node.spot !== undefined) && { spots: lines.map((l) => l.node.spot) }) };
+  if (!open.size) return screen;
   const up = new Map(snap.nodes.map((n) => [n.id, n.parent]));
   const within = lines.map(({ node, raw }) => {
     const all: Window[] = [];
     for (let id: string | undefined = node.id; id !== undefined; id = up.get(id)) { const w = open.get(id); if (w) { all.push(w); if (node.role !== 'button' && chunksOf(raw).length) w.lines.push(keyOf(raw)); } }
     return all;
   });
-  return { raws, windows: [...open.values()], within };
+  return { ...screen, windows: [...open.values()], within };
 }
 
 /**
  * Whether a window that was open in then has closed as a whole in next. If only one line went away in a cart that slides in from the side, the window is still there.
- * Apps may draw a window anew, so a different element with some of the same lines is the same window. In lists that position every row, rows look like they float too, so something that covers no other line does not count as a window.
+ * Apps may draw a window anew, so a different element with some of the same lines, or a dialog with the same name, is the same window. In lists that position every row, rows look like they float too, so something that covers no other line does not count as a window.
  */
 function shut(w: Window, then: Screen, next: Screen, words: string): boolean {
   if (!w.covers.length && w.kind === 'placed') return false;
-  const rest = new Set(w.lines.filter((k) => !k.includes(low(words).replace(/\p{N}+/gu, '0')))), alike = (n: Window) => n.lines.some((k) => rest.has(k)), same = next.windows?.find((n) => n.id === w.id);
+  const rest = new Set(w.lines.filter((k) => !k.includes(low(words).replace(/\p{N}+/gu, '0')))), alike = (n: Window) => n.lines.some((k) => rest.has(k)) || (w.kind === 'dialog' && !!w.name && n.name === w.name), same = next.windows?.find((n) => n.id === w.id);
   // Some apps use one dialog over and over. If "Delete this?" has changed to "Could not delete", the first window has closed.
   if (same && (w.kind !== 'dialog' || alike(same))) return false;
   if (next.windows?.some((n) => !then.windows!.some((t) => t.id === n.id) && alike(n))) return false;
   if (w.kind === 'dialog') return true;
-  // Leaving a screen with a fixed header changes everything else too. If only a window closed, the rest stays the same.
-  if (!stays(then.raws.filter((_, i) => !then.within?.[i]!.includes(w)), next.raws)) return false;
+  // Leaving a screen with a fixed header changes everything else too. If only a window closed, the rest stays the same. A question on top of it closes together with it.
+  const open = new Set(next.windows?.map((n) => n.id)), now = new Set(next.raws.map(keyOf)), closed = (o: Window) => !open.has(o.id) && (o.kind === 'dialog' || !o.lines.some((k) => now.has(k)));
+  if (!stays(then.raws.filter((_, i) => !then.within?.[i]!.some((o) => o === w || closed(o))), next.raws)) return false;
   // For positioned elements, a line they covered has to come into view. A question fixed in a corner may not have covered anything.
   return w.kind === 'fixed' || next.raws.some((raw) => { const k = keyOf(raw); return w.covers.includes(k) && !next.windows?.some((n) => n.covers.includes(k)); });
 }
@@ -129,7 +153,7 @@ export function count(screen: Screen, words: string, next?: Screen): Count {
   const all = { alone: new Map<string, number>(), word: new Map<string, number>() }, closed = new Map<Window, boolean>();
   const isShut = (w: Window) => { let r = closed.get(w); if (r === undefined) closed.set(w, r = shut(w, screen, next!, words)); return r; };
   screen.raws.forEach((raw, i) => {
-    const how = whereIn(raw, words);
+    const how = stands(raw, words);
     if (how === 'none' || (next && screen.within?.[i]!.some(isShut))) return;
     const k = keyOf(raw);
     all[how].set(k, (all[how].get(k) ?? 0) + 1);
@@ -143,6 +167,10 @@ export interface Past {
   all: readonly Count[];
   /** Whether lines with the words went away between screen i and the next one. Lines in windows that closed as a whole do not count. */
   lost: readonly { alone: boolean; word: boolean }[];
+  /** Whether a line other than this one went away between screen i and the next one while the rest of the screen stayed. */
+  other: (i: number, key: string) => boolean;
+  /** Whether a line where the words stood on their own has gone away since screen i. */
+  since: (i: number) => boolean;
   /** Whether the words ever stood on their own on an earlier screen, leaving out windows that closed as a whole. */
   was: boolean;
   /** Whether they ever stood on their own, closed windows included. */
@@ -152,8 +180,27 @@ export interface Past {
 }
 export function pastOf(screens: readonly Screen[], words: string, counted: (s: Screen, next?: Screen) => Count = (s, next) => count(s, words, next)): Past {
   const all = screens.map((s) => counted(s)), left = screens.slice(0, -1).map((s, i) => (s.windows ? counted(s, screens[i + 1]) : all[i]!));
-  const fewer = (then: Tally, next: Tally) => [...then].some(([k, n]) => n > times(next, k));
-  return { all, lost: left.map((c, i) => ({ alone: fewer(c.alone, all[i + 1]!.alone), word: fewer(c.word, all[i + 1]!.word) })), was: left.some((c) => c.alone.size > 0), seen: all.slice(0, -1).some((c) => c.alone.size > 0), shut: left.length > 0 && total(left.at(-1)!) < total(all[left.length - 1]!) };
+  const less = (then: Tally, next: Tally) => [...then].filter(([k, n]) => n > times(next, k)).map(([k]) => k);
+  /**
+   * Details or a question such as "Delete this?" may take the place of the list. When the list is back, look at the last earlier screen that had the rest of what is shown now: that is the list from before.
+   * Without it, a row that was really removed would look like one that only went away with the window, or like one that was never there.
+   */
+  const under = (i: number): Count => {
+    const hidden = !total(all[i]!);
+    if (!hidden && total(left[i]!) === total(all[i]!)) return left[i]!;
+    for (let j = i - 1; j >= 0; j--) if (total(all[j]!) && stays(screens[j]!.raws, screens[i + 1]!.raws, words) && !(hidden && stays(screens[j]!.raws, screens[i]!.raws, words) && !passing(screens[j]!.raws, screens[i]!.raws, screens[i + 1]!.raws, words))) return screens[j]!.windows ? counted(screens[j]!, screens[i + 1]) : all[j]!;
+    return left[i]!;
+  };
+  return { all, lost: left.map((c, i) => {
+    const from = [c, under(i)], next = all[i + 1]!;
+    return { alone: from.some((b) => less(b.alone, next.alone).length), word: from.some((b) => less(b.word, next.word).length) };
+  }), other: (i, key) => {
+    // The buttons of a line go away with it, so a few more lines may be gone.
+    const next = all[i + 1]!, { kept, lost } = compare(screens[i]!.raws, screens[i + 1]!.raws, words), list = times(all[i]!.word, key) ? -1 : all.slice(0, i).findLastIndex((c) => times(c.word, key) > 0);
+    // We only came back from another page, such as "Thank you for your order", to a list that still has all of its lines. The menu of the app is on both, so more may have stayed than gone.
+    if (list >= 0 && times(next.word, key) && compare(screens[list]!.raws, screens[i + 1]!.raws, words).lost < lost && !less(all[list]!.alone, next.alone).length && !less(all[list]!.word, next.word).length) return false;
+    return kept > lost && [left[i]!, under(i)].some((b) => [...less(b.alone, next.alone), ...less(b.word, next.word)].some((k) => k !== key));
+  }, since: (i) => less((screens[i]!.windows ? counted(screens[i]!, screens.at(-1)) : all[i]!).alone, all.at(-1)!.alone).length > 0, was: left.some((c) => c.alone.size > 0), seen: all.slice(0, -1).some((c) => c.alone.size > 0), shut: left.length > 0 && total(left.at(-1)!) < total(all[left.length - 1]!) };
 }
 
 /**
@@ -161,10 +208,96 @@ export function pastOf(screens: readonly Screen[], words: string, counted: (s: S
  * Other lines may change along with a message, so a few are allowed. Lines that differ only in their numbers are the same line.
  */
 export function stays(then: readonly string[], now: readonly string[], words?: string): boolean {
-  const have = new Map<string, number>(), rest = then.filter((raw) => words === undefined || whereIn(raw, words) !== 'alone');
-  for (const raw of now) { const k = keyOf(raw); have.set(k, (have.get(k) ?? 0) + 1); }
+  const { kept, lost } = compare(then, now, words);
+  return kept > 0 && lost <= Math.max(1, (kept + lost) * 0.2);
+}
+/** Whether more than half of what was there is gone, so that this is another screen. */
+export const turned = (then: readonly string[], now: readonly string[]): boolean => { const { kept, lost } = compare(then, now); return lost > kept; };
+/** The lines that are on this screen and were not there before. */
+export const newsIn = (then: readonly string[], now: readonly string[]): string[] => { const had = new Set(bare(then).map(keyOf)); return bare(now).filter((raw) => !had.has(keyOf(raw))); };
+function compare(then: readonly string[], now: readonly string[], words?: string): { kept: number; lost: number } {
+  const have = new Map<string, number>(), rest = bare(then).filter((raw) => words === undefined || whereIn(raw, words) !== 'alone');
+  for (const raw of bare(now)) { const k = keyOf(raw); have.set(k, (have.get(k) ?? 0) + 1); }
   const kept = rest.filter((raw) => { const k = keyOf(raw), n = have.get(k) ?? 0; have.set(k, n - 1); return n > 0; }).length;
-  return kept > 0 && rest.length - kept <= Math.max(1, rest.length * 0.2);
+  return { kept, lost: rest.length - kept };
+}
+/**
+ * Whether a question took the place of a list with a single row, where little else changes: everything that came up on this screen is gone again on the next one, a button among it, and something else is there instead, such as "Your cart is empty".
+ * If only a line with the words comes up instead, this screen may have been a message about a row that was already gone.
+ */
+function passing(then: readonly string[], here: readonly string[], next: readonly string[], words: string): boolean {
+  const had = new Set(then.map(keyOf)), now = new Set(here.map(keyOf)), still = new Set(next.map(keyOf)), came = here.filter((raw) => !had.has(keyOf(raw)));
+  const buttons = new Set(next.flatMap((raw) => [...raw.matchAll(/\u0001([^\u0004]*)\u0004/g)].map((m) => keyOf(m[1]!))));
+  return came.some((raw) => raw.includes('\u0001')) && !came.some((raw) => still.has(keyOf(raw))) && next.some((raw) => !now.has(keyOf(raw)) && !buttons.has(keyOf(raw)) && whereIn(raw, words) === 'none');
+}
+/** The lines without the text of the buttons in them. A button has a line of its own, so otherwise one changed button would count as two changed lines. */
+const bare = (raws: readonly string[]): string[] => raws.map((raw) => raw.replace(/\u0001[^\u0004]*\u0004/g, '\n')).filter((raw) => lowOf(raw));
+/** Whether two screens have the same lines. */
+export const sameScreen = (a: readonly string[], b: readonly string[]): boolean => compare(a, b).lost === 0 && compare(b, a).lost === 0;
+
+/** The text of a button that closes something. */
+const CROSS = /^[^\p{L}\p{N}]*[xX]?[^\p{L}\p{N}]*$/u;
+
+/** For each line, the elements around it, from the inside out. */
+function around(snap: Snapshot, lines: readonly Line[]): string[][] {
+  const up = new Map(snap.nodes.map((n) => [n.id, n.parent]));
+  return lines.map(({ node }) => { const all: string[] = []; for (let id: string | undefined = node.id; id !== undefined; id = up.get(id)) all.push(id); return all; });
+}
+/** How a checked text came up. message: above the page, or marked by the app as a message. row: added to a list that had rows already. part: added to the page together with other new lines. line: anything else. */
+export type Came = 'message' | 'row' | 'part' | 'line';
+/**
+ * How the checked elements (nodes) came up on a screen that had the lines of then before, and the lines that came up in one box with them: "Added", the product, its price and "View cart".
+ * The box is the largest one around them without any line of then. A message goes away as a whole. A row or a part that was added to the page has to stay, such as a comment that was just posted.
+ */
+export function cameWith(snap: Snapshot, nodes: readonly UiNode[], then: readonly string[]): { lines: string[]; as: Came } {
+  const lines = linesOf(snap), outer = around(snap, lines), own = around(snap, nodes.map((node) => ({ node, raw: '' }))), had = new Map<string, number>(), same = new Map<string, number[]>();
+  for (const t of bare(then)) had.set(keyOf(t), (had.get(keyOf(t)) ?? 0) + 1);
+  lines.forEach((l, i) => { for (const t of bare([l.raw])) same.set(keyOf(t), [...(same.get(keyOf(t)) ?? []), i]); });
+  // The name of the product is in the list and now in the message too. The one farthest from the message is the old one.
+  const far = (i: number) => Math.min(...own.map((ids) => ids.findIndex((id) => outer[i]!.includes(id))));
+  const old = new Set([...same].flatMap(([k, all]) => all.toSorted((a, b) => far(b) - far(a)).slice(0, had.get(k) ?? 0).flatMap((i) => outer[i]!)));
+  const all = new Map(snap.nodes.map((n) => [n.id, n]));
+  /** Whether an element of the same kind right next to it was there before. */
+  const joins = (id: string, kind: (n: UiNode) => boolean) => { const { parent } = all.get(id)!; return kind(all.get(id)!) && snap.nodes.some((n) => n.parent === parent && n.id !== id && old.has(n.id) && kind(n)); };
+  const inside = Map.groupBy(snap.nodes, (n) => n.parent), roles = (id: string) => String((inside.get(id) ?? []).map((n) => n.role));
+  /** The row of a table is only a box of cells, and so are the rows of many lists. Then a row right next to it has the same cells. A picture and one text are no cells: a message often looks like the boxes around it. */
+  const cells = (id: string) => (inside.get(id) ?? []).filter((n) => n.text && n.role !== 'image').length > 1 && joins(id, (n) => roles(n.id) === roles(id));
+  /** Whether it floats above something else. Lists that position every row look like they float too, and so does an app that is drawn in one box as large as the screen. */
+  const floating = (id: string) => all.get(id)!.float !== undefined && !joins(id, (n) => n.float === 'placed') && outer.some((ids) => !ids.includes(id));
+  /** The largest new box around it that is a message, or that came up inside a window or next to other messages. */
+  const message = (ids: string[]) => ids.findLast((id) => !old.has(id) && (all.get(id)!.live || floating(id))) ?? (ids.some(floating) ? ids.findLast((id) => !old.has(id)) : undefined);
+  const messages = own.flatMap((ids) => message(ids) ?? []), floats = own.length > 0 && messages.length === own.length, boxes = new Set(floats ? messages : own.flatMap((ids) => ids.findLast((id) => !old.has(id)) ?? []));
+  const box = lines.filter((_, i) => outer[i]!.some((id) => boxes.has(id))).map((l) => l.raw);
+  // "Milk deleted [Undo]" takes the place of a row and goes away after a while. A comment or a cart is added, and what was there stays.
+  const added = compare(then, lines.map((l) => l.raw)).lost === 0;
+  return { lines: box, as: floats ? 'message' : added && [...boxes].some((id) => joins(id, (n) => ROW.has(n.role)) || cells(id)) ? 'row' : added && newsIn(then, box).filter((raw) => !CROSS.test(raw)).length > 1 ? 'part' : 'line' };
+}
+/** Whether the checked elements (nodes) are in a row of a list or a table. */
+export function inRow(snap: Snapshot, nodes: readonly UiNode[]): boolean {
+  const all = new Map(snap.nodes.map((n) => [n.id, n])), inside = Map.groupBy(snap.nodes, (n) => n.parent), cells = (id: string) => (inside.get(id) ?? []).map((n) => n.role);
+  return around(snap, nodes.map((node) => ({ node, raw: '' }))).some((ids) => {
+    const row = ids.find((id) => cells(id).length > 1);
+    return ids.some((id) => ROW.has(all.get(id)!.role)) || (row !== undefined && (inside.get(all.get(row)!.parent) ?? []).some((n) => n.id !== row && String(cells(n.id)) === String(cells(row))));
+  });
+}
+/** The lines of the dialogs that the checked elements (nodes) are in. A dialog that says "Saved" closes after a while, and everything in it goes away. */
+export function inDialog(snap: Snapshot, nodes: readonly UiNode[]): string[] {
+  const lines = linesOf(snap), outer = around(snap, lines), dialogs = new Set(snap.nodes.filter((n) => n.float === 'dialog').map((n) => n.id));
+  const own = new Set(around(snap, nodes.map((node) => ({ node, raw: '' }))).flatMap((ids) => ids.findLast((id) => dialogs.has(id)) ?? []));
+  return own.size ? lines.filter((_, i) => outer[i]!.some((id) => own.has(id))).map((l) => l.raw) : [];
+}
+/**
+ * Whether a checked message (nodes) came up on a screen that is still the same, although other parts of it changed too, such as the recommended products.
+ * On another screen, a new line is among other new lines. A message is at least as close to a line that was there before, and at least half of those are still there.
+ */
+export function cameUp(snap: Snapshot, nodes: readonly UiNode[], then: readonly string[]): boolean {
+  const lines = linesOf(snap), { kept, lost } = compare(then, lines.map((l) => l.raw));
+  if (!nodes.length || !kept || lost > kept || nodes.some((n) => n.role === 'heading')) return false;
+  const outer = around(snap, lines), had = new Set(bare(then).map(keyOf));
+  return around(snap, nodes.map((node) => ({ node, raw: '' }))).every((ids) => {
+    const near = (old: boolean) => Math.min(...lines.flatMap(({ raw }, i) => (outer[i]!.includes(ids[0]!) || !bare([raw]).length || had.has(keyOf(bare([raw])[0]!)) !== old ? [] : [ids.findIndex((id) => outer[i]!.includes(id))])));
+    return near(true) <= near(false);
+  });
 }
 
 /** Whether two lines are the same. Lines that differ only in their numbers are the same line. */
@@ -175,29 +308,39 @@ const total = ({ alone, word }: Count) => [...alone.values(), ...word.values()].
 
 /**
  * Whether a line where the words stand on their own is allowed to stay.
- * here: it is shown. rest: another line with the words is gone, so this one may have been there all along or may be a new message. whole means that the line has an element with nothing but the words.
+ * here: it is shown. rest: another line with the words is gone, so this one may have been there all along or may be a new message. whole means that the line has an element with nothing but the words. said: the rest of the line says what was done to it.
  */
-export function judge({ all, lost }: Past, line: { raw: string; whole: boolean }): { left: 'here' | 'rest'; /** The line appeared after the last action. */ fresh: boolean } {
+export function judge({ all, lost, since }: Past, line: { raw: string; whole: boolean; said?: boolean }): { left: 'here' | 'rest'; /** The line appeared after the last action. */ fresh: boolean } {
   const key = keyOf(line.raw), past = all.slice(0, -1), now = times(all.at(-1)!.alone, key), last = lost.at(-1), fresh = !times(past.at(-1)?.alone, key);
   // It was there before the lines with the words increased in this run, and has not decreased since.
   const older = past.slice(0, -1).some((c, i) => total(all[i + 1]!) > total(c) && past.slice(i).every((q) => times(q.alone, key) >= now));
   // It was there when an earlier line went away, and has stayed as it was.
   const stayed = lost.some(({ alone }, i) => alone && times(all[i]!.alone, key) > 0 && times(all[i + 1]!.alone, key) > 0);
+  // It has come back with a list that a page such as "Delete this?" had replaced. Leaving that page does not remove anything, so compare with the list from before.
+  const back = fresh ? past.findLastIndex((c) => times(c.alone, key) > 0) : -1;
+  if (back >= 0 && !since(back)) return { left: 'here', fresh };
   // If the only thing that went away is a line in one piece, such as "Apple $3.00", accept only new lines and lines that were always there. What went away may have been an earlier message.
   const spared = last?.alone || (last?.word && (fresh || older)) || stayed;
-  return { left: (line.whole && !older) || !spared ? 'here' : 'rest', fresh };
+  return { left: (line.whole && !older && !(line.said && fresh && last?.alone)) || !spared ? 'here' : 'rest', fresh };
 }
 
 /**
  * For a line that only has the words inside a longer text: is it a message that came up as a line with the words went away ("Apple was removed"), or a line that stayed as it was even then?
  * Only if the words stood on their own before. If no line went away, nothing has happened, and if a line seen before has come back, it is not a message.
+ * It may also be on a screen opened later ("Apple juice, on sale"). Then another line has to have gone away since it was last seen.
  */
-export function aftermath({ all, lost, was }: Past, raw: string): boolean {
-  const key = keyOf(raw), last = lost.at(-1), had = (i: number) => times(all[i]!.word, key) > 0;
-  return was && ((!!(last?.alone || last?.word) && !all.slice(0, -1).some((_, i) => had(i))) || lost.some((l, i) => (l.alone || l.word) && had(i) && had(i + 1)));
+export function aftermath({ all, lost, was, other }: Past, raw: string): boolean {
+  const key = keyOf(raw), last = lost.at(-1), had = (i: number) => times(all[i]!.word, key) > 0, seen = all.slice(0, -1).findLastIndex((_, i) => had(i));
+  return was && ((!!(last?.alone || last?.word) && !all.slice(0, -1).some((_, i) => had(i))) || lost.some((l, i) => ((l.alone || l.word) && had(i) && had(i + 1)) || (i >= seen && (l.alone || l.word) && other(i, key))));
 }
 /** Whether it is a line that appeared after the last action and only has the words inside a longer text. */
 export const added = ({ all }: Past, raw: string): boolean => all.length > 1 && !times(all.at(-2)!.word, keyOf(raw)) && !times(all.at(-2)!.alone, keyOf(raw));
+
+/**
+ * Whether a new line has come up in the very place of a line with the words that went away: "Apple (deleting…)" for "Apple". The app may be stuck, or it may have changed the text on purpose.
+ * before: the screen right before the last action.
+ */
+export const tookPlace = (before: Screen, line: Line, words: string): boolean => line.node.spot !== undefined && before.raws.some((raw, i) => before.spots?.[i] === line.node.spot && stands(raw, words) !== 'none' && !sameLine(raw, line.raw));
 
 /**
  * Whether other text has taken the place of the checked message (nodes) that went away. If "Added to cart" turned into "Could not add", the message did not go away by itself.
@@ -211,11 +354,14 @@ export function replaced(nodes: readonly UiNode[], raws: readonly string[], now:
   return lines.some((l) => letter.test(l.raw) && !had.has(keyOf(l.raw)) && (spots.has(l.node.id) || (l.node.parent !== undefined && spots.has(l.node.parent))));
 }
 
+/** The rest of a message after the name says that it was taken away: "was removed", "deleted", "is no longer in your cart". Not "could not be removed", "is still here" or "removed? Something went wrong". */
+const REMOVED = /^\s+(?:(?:(?:was|were|is|are|(?:has|have|had)(?:\s+been)?)\s+)?(?:(?:now|just|successfully|permanently)\s+)?(?:removed|deleted|cleared|archived|dismissed|discarded|cancell?ed|moved|taken|hidden|closed|left|gone)|(?:is|are)\s+no\s+longer)(?!\p{L})/iu, NOT_REMOVED = /\b(?:not|fail\w*|errors?|wrong|still|again|unable|cannot)\b|n['’]t\b|\?/i;
+const saysRemoved = (rest: string): boolean => (REMOVED.test(rest) && !NOT_REMOVED.test(rest)) || (/^\s/.test(rest) && saysDone(rest));
 /**
  * Finds the element in a line that has the words. whole means that the element has nothing but the words. A sentence such as "<b>Apple</b> was removed",
- * where only the name is bold or a link, is treated just like one without the bold.
+ * where only the name is bold or a link, is treated just like one without the bold. If the rest is wrapped too, said is set for a sentence that says what was done. In Korean, the rest of the sentence is often wrapped too: "<b>Kim</b><span>님을 내보냈습니다</span>".
  */
-export function holder(snap: Snapshot, line: Line, words: string): { node: UiNode; whole: boolean } {
+export function holder(snap: Snapshot, line: Line, words: string): { node: UiNode; whole: boolean; said?: boolean } {
   const { node } = line, want = low(words), all = new Map(snap.nodes.map((n) => [n.id, n]));
   const inside = snap.nodes.flatMap((n) => {
     if (n === node || !n.visible || n.line !== undefined || !n.text || !low(n.text).includes(want)) return [];
@@ -223,8 +369,10 @@ export function holder(snap: Snapshot, line: Line, words: string): { node: UiNod
     for (; up && up !== node && up.line === undefined; up = up.parent === undefined ? undefined : all.get(up.parent)) prose ||= up.prose === true;
     return up === node ? [{ n, prose: prose || node.prose === true }] : [];
   });
-  const whole = inside.findLast(({ n, prose }) => !prose && reads(n.text, words));
-  if (whole) return { node: whole.n, whole: true };
+  const flat = line.raw.toLowerCase(), at = flat.indexOf(want), tied = at >= 0 && ENDING.test(flat.slice(at + want.length));
+  const whole = !tied && inside.findLast(({ n, prose }) => !prose && (reads(n.text, words) || reads(n.written?.text, words)));
+  const rest = at < 0 ? '' : line.raw.slice(at + want.length).split(/[\u0001\n]/)[0]!.replace(/\u0002/g, '');
+  if (whole) return { node: whole.n, whole: true, said: saysRemoved(rest) };
   if (reads(textOf(line.raw), words) && !line.raw.includes('\u0001')) return { node, whole: true };
   return { node: inside.length === 1 ? inside[0]!.n : node, whole: false };
 }

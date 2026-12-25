@@ -71,7 +71,8 @@ for (const [what, js] of [
 test('Watches only once after the same action', async () => {
   const r = await run(CART + button('삭제', 'a.remove()'), [tap('삭제'), see('바나나'), gone('사과'), gone('배'), gone('감')], { timeoutMs: 1_000 });
   assert.equal(r.status, 'passed', JSON.stringify(r));
-  assert.ok(r.watchedMs > 700 && r.watchedMs <= 1_100, String(r.watchedMs));
+  // Watching a second time would make it two seconds.
+  assert.ok(r.watchedMs > 700 && r.watchedMs < 1_700, String(r.watchedMs));
   assert.ok(r.steps.slice(-2).every((s) => s.ms < 500), JSON.stringify(r.steps));
 });
 
@@ -92,11 +93,27 @@ test('Messages that go away by themselves do not make it fail, even when the sam
   const added = see('장바구니에 담았습니다'), moves = [tap('우산 담기'), added, tap('장화 담기'), added, gone('담지 못했습니다')];
   const r = await run(TOAST(500), moves, { timeoutMs: 1_200 });
   assert.equal(r.status, 'passed', JSON.stringify(r));
-  // We do not know whether the second one worked. That is the only thing reported.
-  assert.equal(r.notes.length, 1, JSON.stringify(r.notes));
+  // We do not know whether the second one worked, and the message has gone away since. Only these two are reported.
+  assert.equal(r.notes.length, 2, JSON.stringify(r.notes));
   assert.match(r.notes[0]!, /장화 담기" 뒤에 확인한 것이 모두 그 전부터 맞아 있어서/);
+  assert.match(r.notes[1]!, /"장바구니에 담았습니다"은\(는\) 확인할 때는 있었지만/);
   // The same holds if the first message was not checked.
   assert.equal((await run(TOAST(500), moves.toSpliced(1, 1), { timeoutMs: 1_200 })).status, 'passed');
+});
+
+// The check that failed may have been the one that would have shown it.
+test('A failed check is not followed by a note that everything checked was already true', async () => {
+  const page = CART + button('담기', ''), total = see('합계 3,000원');
+  const failed = await run(page, [tap('담기'), see('사과'), total]);
+  assert.equal(failed.status, 'failed');
+  assert.deepEqual([failed.flaws, failed.notes], [[], []]);
+  assert.deepEqual((await run(page, [tap('담기'), gone('오류'), total])).flaws, []);
+  // It still says so when the step that failed is the next tap.
+  assert.match((await run(page, [tap('담기'), see('사과'), tap('없는 버튼')])).notes.join(), /담기" 뒤에 확인한 것이 모두 그 전부터 맞아 있어서/);
+  // A check that failed and was caught in the code of a test does not hide it.
+  const caught = await run(page, [tap('담기'), (a) => total(a).catch(() => undefined), gone('오류')], { code: true });
+  assert.equal(caught.status, 'failed');
+  assert.match(caught.flaws.join(), /안 보이는 것만 확인함/);
 });
 
 // Text checked right after opening the app has gone away.
@@ -273,4 +290,37 @@ test('"Not visible" is decided after watching, also when a step is called direct
   const app = await web.show(`<p>설정</p><p id="m"></p>${button('저장', "setTimeout(()=>m.textContent='실패',200)")}`, 600);
   await app.tap({ text: '저장' });
   await failsWith(app.expect({ notVisible: { text: '실패' } }), 'matches');
+});
+
+// Text that comes up in the very place of what should be gone. The app may be stuck halfway.
+const ROWS = '<h2>장바구니 <span id="n">(2)</span></h2><p id="m"></p><ul><li id="a">사과</li><li>사과 주스</li><li>배</li></ul><p id="s"></p>', STUCK = "a.textContent='사과 (삭제하는 중…)'";
+for (const [what, js, checks, told] of [
+  ['the row stops at "deleting"', STUCK, [see('배')], true],
+  ['the same with a message above the list', `${STUCK};m.insertAdjacentHTML('beforebegin','<p>잠시만요</p>')`, [see('배')], true],
+  ['the same, and only the number in the title has changed', `${STUCK};n.textContent='(1)'`, [see('장바구니 (1)')], true],
+  ['the same, and an element was checked without its text', `${STUCK};s.textContent='실패'`, [(a: App) => a.expect({ visible: { id: 's' } })], true],
+  ['the new text of the row is checked', "a.textContent='사과 (취소됨)'", [see('사과 (취소됨)')], false],
+  ['the row is gone and a message names it', "a.remove();m.textContent='사과 삭제됨'", [see('배')], false],
+  ['the next row, which moves up, has the word too', 'a.remove()', [see('장바구니 (2)')], false],
+] as const) test(`${told ? 'Says what came up in the place of the text that is gone' : 'Has nothing to say about the place of the text that is gone'}: ${what}`, async () => {
+  const r = await run(`${ROWS}${button('삭제', js.replaceAll('"', '&quot;'))}`, [tap('삭제'), ...checks, gone('사과')]);
+  assert.equal(r.status, 'passed', JSON.stringify(r));
+  assert.equal(r.notes.filter((n) => /그 자리에 온 줄에/.test(n)).length, told ? 1 : 0, r.notes.join());
+  if (!told) return;
+  assert.match(r.notes.join(), /visible: "사과 \(삭제하는 중\.\.\.\)"/);
+  // The check that the note suggests holds, and the note is gone with it.
+  const again = await run(`${ROWS}${button('삭제', js.replaceAll('"', '&quot;'))}`, [tap('삭제'), ...checks, see('사과 (삭제하는 중...)'), gone('사과')]);
+  assert.deepEqual([again.status, again.notes.filter((n) => /그 자리에 온 줄에/.test(n))], ['passed', []], JSON.stringify(again));
+});
+
+test('Does not suggest checking a line with a time or a number, which would fail on another day', async () => {
+  const r = await run(`${ROWS}${button('삭제', "a.textContent='사과 · 12월 24일 19:41에 삭제됨'")}`, [tap('삭제'), see('배'), gone('사과')]);
+  assert.equal(r.status, 'passed', JSON.stringify(r));
+  assert.match(r.notes.join(), /그 자리에 온 줄에 .*새로 나타나는 다른 글자를 확인/s);
+  assert.doesNotMatch(r.notes.join(), /visible: "/);
+});
+
+test('Says so when an error in the same place has become longer', async () => {
+  const r = await run(`<p id="e">저장하지 못했습니다</p><p>설정</p>${button('저장', "e.textContent='다시 저장하지 못했습니다, 시간 초과'")}`, [tap('저장'), see('설정'), gone('저장하지 못했습니다')]);
+  assert.match(r.notes.join(), /그 자리에 온 줄에/);
 });
