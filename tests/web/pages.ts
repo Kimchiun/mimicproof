@@ -28,6 +28,7 @@ export async function lab() {
     if (status) { r.writeHead(Number(status[1])); r.end('{}'); return; }
     const image = IMAGES[q.url!.split('?')[0]!];
     if (image) { own.images++; r.writeHead(200, { 'content-type': 'image/gif', 'cache-control': 'no-store' }); r.end(image); return; }
+    if (q.url === '/file') { r.writeHead(200, { 'content-type': 'text/csv', 'content-disposition': 'attachment; filename=a.csv' }); r.end('a,b'); return; }
     if (q.url === '/frame') { r.setHeader('content-type', 'text/html; charset=utf-8'); r.end('<button>카드 결제</button>'); return; }
     r.setHeader('content-type', 'text/html; charset=utf-8');
     r.end(/^\/(\?|$)/.test(q.url!) ? `<!doctype html><meta charset="utf-8"><script>S={}</script><body>${html}</body>` : '');

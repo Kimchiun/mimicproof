@@ -2,6 +2,58 @@
 
 What changed in each version, newest first. MimicProof is in alpha, so test files and settings can still change between versions.
 
+## 0.1.0-alpha.3 (2026-12-25)
+
+### Added
+
+- `expect: { still: 1 item left }` checks that something is the same as before the last tap, for example that an empty entry is not added to a list. It has to be on the screen right before the tap, and still be there one second after the last answer of the server has come.
+- When a check fails, the report also tells what came up after the last tap and went away again, and for how long it was there. If that is the text the check looks for, the report asks whether that is right, and only for "Yes" says to move the step to right after the tap.
+- If a value is wrong and the app has said something as well, such as "Could not add it", the report puts both in its headline and asks about both.
+- If the server never answers a request, the report says which one: `No answer came from the server: POST /orders`.
+- If the last tap opened a new window of the browser, the report says so, and so does the answer to an AI tool. What is in a new window still cannot be handled. Before, the report said that the screen was the same as before and asked you to tap the link by hand.
+- If a window is in the way and `popups` has it in other words, the result shows both. If it is not in the list at all, it shows what the window says and what is in the list.
+- `choose` on a list that the app draws with ordinary buttons names the button and shows the two `tap` steps to write. Before, it only said that there is no such field.
+- If the button of a row may only come up when the mouse is over it, the result says to tap the row first, with the line to write.
+- Tests that failed for one reason, such as a password that has changed, are one card in the report.
+- `check_setup` in `mimicproof mcp` tells an AI tool whether the environment variables that a login needs have a value, before it starts. It never tells what is in them.
+- With `mimicproof ai <app> --env SHOP_EMAIL`, you choose an environment variable that an AI tool may type into any field of that app. When you allow an app, you are also asked about the ones that its tests already type.
+
+### Changed
+
+- Unless you have chosen it, an AI tool can type the value of an environment variable only into a field that asks for a password. Text on a screen could ask it to type something else, such as `DATABASE_URL`, and the app would keep that. Tests that you run yourself are not affected.
+- When an AI tool runs `mimicproof test` in a terminal, or when the output goes to another program or a file, text of the screen is left out, as with `look`. The output still has the result of every step, the file and line, and the reason in general words. The report has everything. If you have allowed all text of an app with `mimicproof ai <app>`, the output has it as well. **You may have to change a setting:** a build server is recognized by variables such as `CI`, `TF_BUILD` or `JENKINS_URL`, and people read its output, so nothing is left out there. If yours sets none of them, set `CI=true`.
+- `mimicproof ai <app>` can no longer be answered in a terminal that an AI tool has opened, since the AI tool could type the answer itself. It says how to open a window of your own.
+- With names only, an AI tool no longer gets the ID of an element that it can find by its name, and its answers no longer tell whether there are notes with text of the app in them.
+- An AI tool can no longer find out a password that an app shows by trying one character after the other. Before, `tap: Vq7Zx` was answered with "Similar elements: (hidden value)" only if a password on the screen began with these characters. Now such reasons are looked for in the text of the screen with the passwords already hidden. The terminal and the report still give people the same reasons as before.
+- The same goes for what is in a field and for what people have written in an editor. An answer to an AI tool no longer changes when the AI tool happens to write the same words, and it no longer loses its whole reason because of that.
+- An app may show an error such as `Unexpected token 'V', "Vq7Zx81kGw"... is not valid JSON`, in which the browser has left a piece of a password. That piece is now hidden wherever the app shows the error: on the screen, in a window and in the console. An AI tool gets none of the text in the quotes, except words that say what went wrong, such as `<!DOCTYPE`. The report of a test that an AI tool has run says so, and shows the command to run it yourself.
+- `notVisible` with a `row` gets a note when the row is not on the screen and the element was never in that row. Before, it passed without a word if the text of the row had been anywhere on an earlier screen, so nothing told you when a product from a list had never come into the cart.
+- A check of `checked` or `value` right after an action now looks again half a second after that action, and after the answer of the server if there is a request. If the app says something new before that answer, such as "Saved", the check goes on without it and leaves a note. If the app has changed it back to what it was, the check fails. Before, a box that was unchecked again after a moment passed. It still passes, with a note, when other text on the screen is gone as well. The app may have moved on then, for example from one question of a quiz to the next one, where nothing is chosen yet. If a new message says that the app could not save, the check fails. MimicProof knows such messages in English and Korean. **You may have to change a test** if the app does this on purpose, for example when it empties a field after sending it: check something that stays instead.
+- When a button stays transparent with the mouse over it, `tap` says that it cannot be seen. Before, it said that another element was in the way.
+- Before you have allowed an app, only the first page of its server is asked whether it answers, not the whole address in the config file.
+
+### Fixed
+
+- A test that checks a saved value after opening the app again no longer gets the note `already true before it` for the tap that saved it. The same goes for a link to another place on the same screen when the page starts to move a moment after the tap.
+- Tapping the same button twice no longer submits a step twice in an app that moves on with a loop of `requestAnimationFrame`.
+- Tapping a link again after a visit to another screen no longer waits for the whole time limit.
+- `notVisible` now fails when an alert says only the text that should not be there, such as "Sign in first", also if the same text was a line on the screen before and is gone from there. Before, it passed. If your app names what it has removed in an alert with nothing but the name, check that alert with `visible` first.
+- The guide now says to use `still` after `answer: dismiss`. A check with `visible` looks right away, so it misses an app that deletes something a moment after Cancel.
+- `notVisible` with a `row` no longer fails because the page numbers below the list have a button with the same name.
+- If a row is gone and only a menu has the same word, the result says so. Before, it said that the page does not show where the row begins.
+- When the server answers 502, 503 or 504, the terminal says that the test stopped, not that it failed, as the report does.
+
+### Android
+
+Android is still not in the npm package. You need the source in the repository. It has now been tried on one phone, with Android 9.
+
+- Tapping, typing, going back, scrolling and checking work on that phone. Before, the code had only been built, and Back and Enter did nothing.
+- If something else got the tap, the step fails and says what it was. It does not tap again, since that could order something twice.
+- When a row moves while the finger is down, as in a list that new rows push down, the finger is taken back and no other row is tapped. **Known problem:** if the list changes in the last few milliseconds, Android can drop the tap. The step then passes with a note.
+- A check that a text is visible fails if a window or something in the app covers it completely. If MimicProof cannot tell, the result says so.
+- A toast counts as visible if it has come up since the last tap, also when it is gone again. `notVisible` fails if the text came up in a toast, and the report shows the step to add if it should come up.
+- If only the keyboard is in the way of an element, it is closed once in each step, and the step says so. `press: back` goes back also when the keyboard is up. If the app brings the keyboard up again at once, so that the Back key never gets to the app, the step fails and says so.
+
 ## 0.1.0-alpha.2 (2026-12-25)
 
 ### Added

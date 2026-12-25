@@ -116,7 +116,12 @@ test('Does not take the button of another thing in the order for a column', asyn
   const html = `<ul>${['1', '2'].map((n) => `<li>Order ${n} <ul><li>Fruit ${n}</li><li>Bread ${n} ${del('bread')}</li></ul></li>`).join('')}</ul>`;
   stops(await run(html, '- tap: { text: Delete, row: Fruit 1 }'), /only in a bigger box around that row|does not say which one|begins and ends/);
 });
-test('Bug, fails: a button is there, but nobody can tell whether it belongs to the row', async () => stops(await run(`${TODO((f) => f)}<button>Delete</button>`, '- expect: { notVisible: { text: Delete, row: Apple } }'), /does not show where the row with "Apple" begins and ends/));
+test('Bug, fails: a button is there, but nobody can tell whether it belongs to the row', async () => stops(await run(`${TODO((f) => f)}<button>Delete</button>`, '- expect: { notVisible: { text: Delete, row: Apple } }'), /"Apple" is on the screen, but with nothing else in its row[\s\S]*does not show what else belongs to it/));
+test('If the row is gone and only a menu has the same word, says so', async () => {
+  const menu = `<ul>${each((f) => `<li><a href="#${f}">${f}</a></li>`)}</ul>`, table = (all: string[]) => `<table><tr><th>Item<th></tr>${each((f) => `<tr><td>${f}</td><td>${del(f)}</td></tr>`, all)}</table>`;
+  for (const steps of ['- tap: { text: Delete, row: Apple }', '- expect: { visible: { text: Delete, row: Apple } }', '- expect: { notVisible: { text: Delete, row: Apple } }']) stops(await run(menu + table(['Banana', 'Cherry']), steps), /"Apple" is on the screen, but with nothing else in its row, as in a menu\. The row that you mean may be gone/);
+  passes(await run(menu + table(FRUIT), '- tap: { text: Delete, row: Apple }\n- expect: { visible: Did Apple }'));
+});
 for (const [what, html] of [
   ['a table', '<table><tr><th>Name</th><th>Active</th></tr><tr><td>Night job</td><td>Active</td></tr></table>'],
   ['a table made of boxes', '<div role="table"><div role="row"><div role="columnheader">Name</div><div role="columnheader">Active</div></div><div role="row"><div role="cell">Night job</div><div role="cell">Active</div></div></div>'],
@@ -230,4 +235,47 @@ test('When several elements match, the line it shows works as it is', async () =
     passes(await run(html, `- tap: ${line}\n- expect: { visible: Did Apple }`));
   }
 });
+const HOVER = (inner: (f: string) => string, css: string) => `<style>li button{${css}}li:hover button{display:inline;visibility:visible}</style><ul>${each((f) => `<li>${inner(f)} ${del(f)}</li>`)}</ul>`;
+for (const css of ['display:none', 'visibility:hidden']) test(`Says to tap the row first when its button only comes up under the mouse: ${css}`, async () => {
+  const html = HOVER((f) => `<input type="checkbox"> <label>${f}</label>`, css), told = await run(html, '- tap: { role: button, name: Delete, row: Banana }');
+  stops(told, /Write the step - tap: Banana before this one/);
+  passes(await run(html, '- tap: Banana\n- tap: { role: button, name: Delete, row: Banana }\n- expect: { visible: Did Banana }'));
+});
+test('Does not say so if the text of the row does something by itself, or is on the screen twice', async () => {
+  for (const [html, steps] of [
+    [HOVER((f) => `<a href="#${f}">${f}</a>`, 'display:none'), '- tap: { role: button, name: Delete, row: Banana }'],
+    [`<p>Banana</p>${HOVER((f) => `<b>${f}</b>`, 'display:none')}`, '- tap: { role: button, name: Delete, row: Banana }'],
+    [`<ul>${each((f) => `<li><b>${f}</b> <a href="#">Open</a></li>`)}</ul>`, '- tap: { role: button, name: Delete, row: Banana }'],
+    [HOVER((f) => `<b>${f}</b>`, 'display:none'), '- expect: { visible: { role: button, name: Delete, row: Banana } }'],
+  ] as const) stops(await run(html, steps), /^(?![\s\S]*the mouse is over)[\s\S]*(?:not visible|not on the screen)/);
+});
+const POSTS = (more: string) => `<div>${each((f) => `<div class="post"><button data-of="${f}">♥ ${f === 'Banana' ? 1 : 0}</button><a href="#${f}"><h3>${f}</h3><p>Good</p></a></div>`)}${more}</div>`, PAGES = '<ul><li><button>♥ 1</button></li><li><button>♥ 2</button></li></ul>';
+test('The numbers of the pages below a list do not belong to a row', async () => {
+  const none = '- tap: { role: button, name: "♥ 0", row: Apple }\n- expect: { visible: Did Apple }\n- expect: { notVisible: { role: button, name: "♥ 1", row: Apple } }';
+  const r = await run(POSTS(`<nav>${PAGES}</nav>`), none);
+  assert.equal(r.status, 'passed', JSON.stringify(r));
+  // The button that should not be there is in the row.
+  stops(await run(POSTS(`<nav>${PAGES}</nav>`), none.replaceAll('Apple', 'Banana').replace('"♥ 0"', '"♥ 1"')), /should not be visible/);
+  // What is below a row in the same box may belong to it, so nobody can tell.
+  stops(await run(POSTS('<p><button>♥ 1</button></p>').replace('♥ 1</button><a', '♥ 0</button><a'), none), /does not show where the row with "Apple" begins/);
+});
 test('A row alone is refused, because it does not say what to find', async () => { await assert.rejects(run('', '- tap: { row: Apple }'), /row only says where to look/); });
+
+test('Says so when the row never came, although its words were on an earlier screen', async () => {
+  const cart = '<h2>Your order</h2><table><tr><td>Banana<td>Sold out<tr><td>Cherry<td>In stock</table>', check = '- tap: Add\n- expect: { visible: Your order }\n- expect: { notVisible: { text: Sold out, row: Apple } }';
+  const shop = (from: string) => `<div id=m>${from}<button onclick="m.innerHTML=k.innerHTML">Add</button></div><template id=k>${cart}</template>`;
+  // The page of the product, a tab with its name, and its card in a list.
+  for (const from of ['<h1>Apple</h1><p>$3</p>', '<div role=tablist><button role=tab>Apple</button><button role=tab>Pear</button></div>', '<ul><li><b>Apple</b> <i>$3</i></li><li><b>Pear</b> <i>$4</i></li></ul>']) {
+    const r = await run(shop(from), check);
+    assert.equal(r.status, 'passed', JSON.stringify(r));
+    assert.match(r.notes.join('\n'), /No row on the screen has "Apple" in it/, from);
+  }
+});
+
+test('Passes without a note when it was seen in the row only for a moment', async () => {
+  const rows = each((f) => `<li><span>${f}</span> <em></em> <button onclick="const l = this.parentNode; l.children[1].textContent = 'Deleting'; setTimeout(() => l.remove(), 1200)">Delete</button></li>`);
+  const r = await run(`<ul>${rows}</ul>`, '- tap: { text: Delete, row: Apple }\n- expect: { visible: { text: Deleting, row: Apple } }\n- expect: { notVisible: { text: Deleting, row: Apple } }\n- expect: { visible: Banana }');
+  passes(r);
+  assert.deepEqual(r.notes, []);
+});
+

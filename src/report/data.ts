@@ -4,7 +4,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { RUN } from '../brand.ts';
 import type { Step } from '../core/flow.ts';
 import type { RunEvent, RunResult, Stop } from '../core/run.ts';
-import { looksSecret } from '../core/secrets.ts';
+import { isShort, looksSecret } from '../core/secrets.ts';
 import type { DeviceEvent, Platform } from '../core/types.ts';
 import { say } from '../i18n/index.ts';
 import { screenOf, type ScreenEntry } from './screen.ts';
@@ -31,8 +31,12 @@ export interface StepEntry {
   title: string; status: 'passed' | 'healed' | 'failed' | 'not-run'; ms?: number; file?: string; line?: number;
   /** What it typed: the name of the environment variable, or the text. Only for steps that finished, since only then we know whether the field is one for passwords. */
   typed?: { env: string } | { text: string };
-  /** The windows that were closed on the way, because the config file says so. */
+  /** What the field that it typed into is called on the screen. */
+  into?: string;
+  /** The windows that were closed on the way, because the config file says so or because the test left a page. */
   closed?: string[];
+  /** What else there is to say about it, although nothing is wrong. */
+  remark?: string;
 }
 /** times: how often the same thing was reported. step: the number of the step that was running. late: after the last action of the test. usual: a test that passed has it too. away: the request went to a server that is not the app's own. */
 export interface EventEntry { source: DeviceEvent['source']; message: string; times: number; step?: number; status?: number; unanswered?: boolean; page?: boolean; thrown?: boolean; late?: boolean; usual?: boolean; away?: boolean }
@@ -43,8 +47,12 @@ export interface TestEntry {
   /** The address with what the test opened the app with. */
   opened?: string;
   ms: number; steps: StepEntry[];
+  /** An AI tool has run it, and because of that some text of the app is left out. */
+  leftOut?: true;
   /** The number of the step that failed. Missing if all steps finished. */
   stopped?: number; stop?: Stop; error?: string;
+  /** All that came up after the last tap, if the error only has a part of it. The engine has cut it already. What matters may be at its end. */
+  allNews?: string;
   /** Where a file that could not be run is wrong. It may be in another file that it uses. */
   at?: { file: string; line: number };
   /** Written in TypeScript, where the tool does not see the single steps. */
@@ -92,13 +100,13 @@ export function collect(run: Run, redact: (s: string) => string): Report {
   /** Whoever gets the file does not need to know the name of the user, which is part of most paths. */
   const near = (s: string) => roots.reduce((t, dir) => t.replace(dir, ''), s).replace(home, '~');
   const tidy = (s: string) => stripVTControlCharacters(s).replace(/\r\n?/g, '\n').replace(/[\0-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffe\uffff]/g, '').replace(MARKS, '').toWellFormed();
-  const text = (s: string) => {
-    const all = near(redact(tidy(s)));
+  const whole = (s: string) => near(redact(tidy(s))), text = (s: string) => {
+    const all = whole(s);
     return all.length > LONGEST ? `${all.slice(0, LONGEST).toWellFormed()}…` : all;
   };
   /** The name of a file is never a secret. With one part of it hidden, nobody could find the file. */
   const place = (file: string) => { const path = relative(run.cwd, file); return near(tidy(isAbsolute(path) ? file : path)).replaceAll('\\', '/'); };
-  const usual = new Set(run.ran.filter((r) => r.result.status === 'passed').flatMap((r) => r.result.events.map((e) => text(e.message))));
+  const usual = new Set(run.ran.filter((r) => r.result.status === 'passed').flatMap((r) => [...r.result.events.map((e) => e.message), ...r.result.silent ?? []].map(text)));
   const entry = ({ name, file, app, address, platform, steps, result }: Ran): TestEntry => {
     const found = result.steps.findIndex((s) => s.error !== undefined), stopped = found < 0 ? undefined : found + 1, failed = result.steps[found];
     const told = (all: RunEvent[]) => {
@@ -120,15 +128,16 @@ export function collect(run: Run, redact: (s: string) => string): Report {
       // The result only has the steps that were started, and their titles may show what was typed. The test has all of them.
       steps: steps.map((s, i): StepEntry => {
         const r = result.steps[i], typed = r && r.error === undefined ? s.typed : undefined;
-        return { title: text(s.title), status: !r ? 'not-run' : r.error === undefined ? 'passed' : 'failed', ms: r?.ms, file: s.file && place(s.file), line: s.line, ...(r?.closed && { closed: r.closed.map(text) }), ...(typed && { typed: 'env' in typed ? typed : { text: text(s.secret === undefined ? typed.text : say().hidden) } }) };
+        return { title: text(s.title), status: !r ? 'not-run' : r.error === undefined ? 'passed' : 'failed', ms: r?.ms, file: s.file && place(s.file), line: s.line, ...(r?.closed && { closed: r.closed.map(text) }), ...(r?.remark && { remark: r.remark }), ...(typed && { typed: 'env' in typed ? typed : { text: text(s.secret === undefined ? typed.text : say().hidden) } }), ...(typed && r?.into && { into: text(r.into) }) };
       }),
-      stopped, stop: failed?.stop && { ...failed.stop, detail: failed.stop.detail && text(failed.stop.detail) }, error: failed?.error && text(failed.error),
+      stopped, stop: failed?.stop && { ...failed.stop, detail: failed.stop.detail && text(failed.stop.detail) }, error: failed?.error && text(failed.error), ...(failed?.allNews && { allNews: whole(failed.allNews) }),
       flaws: result.flaws.map(text), notes: result.notes.map(text), events: events.slice(0, MOST_EVENTS), moreEvents: Math.max(0, events.length - MOST_EVENTS), refused: refused.slice(0, MOST_EVENTS),
       dialog: dialog && { words: text(dialog.dialog!) }, tapped: result.tapped && text(result.tapped),
       sameValues: typed ? run.ran.filter((r) => r.result.status === 'passed' && r.app === app && r.platform === platform && r.steps.some((s) => s.typed && s.file === typed.file && s.line === typed.line)).length : 0,
       ...(by >= 0 && { typedHere: { step: by + 1, ...(steps[by]!.typed && 'env' in steps[by]!.typed && { env: steps[by]!.typed.env }) } }),
       screen: result.screen && screenOf(result.screen, text),
       picture: result.picture && pictureOf(result.picture),
+      ...(result.forAi && [failed?.error, failed?.allNews, ...result.flaws, ...result.notes, ...result.dialogs.map((d) => d.dialog), ...result.steps.flatMap((s) => s.closed ?? [])].some((s) => s !== undefined && isShort(s)) && { leftOut: true as const }),
     };
   };
   const skipped = run.skipped.map(({ file, error }): TestEntry => {

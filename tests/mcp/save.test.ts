@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { startShop } from '../../examples/shop-web/server.ts';
 import { Project, configFor, connect, site, type Said, type Tool } from './tool.ts';
+import { forPeople } from '../people.ts';
 
 const shop = await startShop(0), env = { SHOP_PASSWORD: 'shop-pass-1', DOOR_PIN: 'door-4711' };
 /** How often each page was opened. */
@@ -28,7 +29,7 @@ before(async () => {
 });
 after(async () => { await t.close(); await Promise.all([shop.close(), small.close()]); await p.remove(); });
 const step = (s: string) => t.call('do_step', { step: s }), save = (file: string, more = {}) => t.call('save_test', { file, name: 'A test', ...more }), why = (r: Said) => { assert.equal(r.error, true, r.text); return r.own.why as string; };
-const cli = (...args: string[]) => new Promise<{ code: number; out: string }>((done) => { execFile(process.execPath, [resolve('src/cli.ts'), ...args], { cwd: p.root, encoding: 'utf8', env: { ...process.env, ...p.env, ...env } }, (e, out, err) => { done({ code: typeof e?.code === 'number' ? e.code : 0, out: out + err }); }); });
+const cli = (...args: string[]) => new Promise<{ code: number; out: string }>((done) => { execFile(process.execPath, [resolve('src/cli.ts'), ...args], { cwd: p.root, encoding: 'utf8', env: { ...forPeople(), ...p.env, ...env } }, (e, out, err) => { done({ code: typeof e?.code === 'number' ? e.code : 0, out: out + err }); }); });
 
 test('A draft becomes a test that the command runs as well', async () => {
   await t.call('open_app', { app: 'shop' });
@@ -47,6 +48,24 @@ test('A draft becomes a test that the command runs as well', async () => {
   assert.deepEqual([code, /1 test: 1 passed/.test(out)], [0, true], out);
   // The draft is still open.
   assert.equal((await step('tap: Order')).own.draftSteps, 6);
+});
+
+test('A test that ends with a check that nothing changes is proven with something that was not there before', async () => {
+  await t.call('open_app', { app: 'list' });
+  // Without an action there is nothing to compare with.
+  assert.match((await step('expect: { still: Apple }')).own.why as string, /Since the app was opened, there has been none/);
+  await step('tap: Nothing');
+  assert.match((await step('expect: { still: Pear }')).own.why as string, /was not on the screen before the last action either[\s\S]*write visible/);
+  const calm = await step('expect: { still: Apple }');
+  assert.equal(calm.own.result, 'done', calm.text);
+  assert.match(calm.own.steps[0].note, /would also pass if the button did nothing/);
+  const saved = await save('still.yaml');
+  assert.deepEqual([saved.own.result, saved.own.checks], ['saved', [{ number: 3, check: '- expect: { still: Apple }' }]], saved.text);
+  assert.match(saved.own.warning, /also holds if the button does nothing/);
+  // The same check on a button that takes the text away fails right there, so the saved test would find that.
+  await p.write('still-gone.yaml', (await p.file('still.yaml')).replace('tap: Nothing', 'tap: Remove'));
+  const gone = await t.call('run_tests', { files: ['still-gone.yaml'] });
+  assert.deepEqual([gone.own.tests[0].result, gone.own.tests[0].at, gone.own.tests[0].step], ['failed', 'still-gone.yaml, line 6', 'Check Apple: still there'], gone.text);
 });
 
 test('A test without a check of its own is not saved', async () => {

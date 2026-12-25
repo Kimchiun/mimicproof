@@ -226,6 +226,8 @@ for (const [what, html, words, see2, told] of [
   ['the link goes to the prices', `<a href="#price">요금</a>${FAR}${PRICE}${FAR}`, '요금', '요금 안내', false],
   ['it moves smoothly', `<style>html{scroll-behavior:smooth}</style><a href="#price"><b>요금</b></a>${FAR}${PRICE}${FAR}`, '요금', '요금 안내', false],
   ['a script moves it under a sticky menu', `<nav style="position:sticky;top:0;background:#fff"><a href="#price" onclick="event.preventDefault();price.scrollIntoView({behavior:'smooth'})">요금</a></nav>${FAR}${PRICE}${FAR}`, '요금', '요금 안내', false],
+  ['a script moves it a moment later', `<a href="#price" onclick="event.preventDefault();setTimeout(()=>price.scrollIntoView({behavior:'smooth'}),400)">요금</a>${FAR}${PRICE}${FAR}`, '요금', '요금 안내', false],
+  ['the browser is busy when it is about to move', `<a href="#price" onclick="event.preventDefault();price.scrollIntoView({behavior:'smooth'});requestAnimationFrame(()=>{const e=Date.now()+300;while(Date.now()<e);})">요금</a>${FAR}${PRICE}${FAR}`, '요금', '요금 안내', false],
   ['from the bottom to the top', `<h1 id="top">처음 화면</h1>${FAR}<a href="#top">맨 위로</a>`, '맨 위로', '처음 화면', false],
   ['Bug: the name of the place is wrong and nothing moves', `<a href="#prices">요금</a>${FAR}${PRICE}${FAR}`, '요금', '요금 안내', true],
   ['Bug: it goes to another place', `<a href="#faq">요금</a>${FAR}${PRICE}${FAR}${FAR}<h2 id="faq">자주 묻는 것</h2>${FAR}`, '요금', '요금 안내', true],
@@ -324,3 +326,82 @@ test('Says so when an error in the same place has become longer', async () => {
   const r = await run(`<p id="e">저장하지 못했습니다</p><p>설정</p>${button('저장', "e.textContent='다시 저장하지 못했습니다, 시간 초과'")}`, [tap('저장'), see('설정'), gone('저장하지 못했습니다')]);
   assert.match(r.notes.join(), /그 자리에 온 줄에/);
 });
+
+const BOX = (js: string) => `<h1>설정</h1><label><input type="checkbox" id="c" onclick="${js}"> 알림 받기</label>`, FIELD = (js: string) => `<h1>설정</h1><input id="c" aria-label="금액" oninput="${js}">`;
+const on: Move = (a) => a.expect({ visible: { id: 'c' }, checked: true }), typed: Move = (a) => a.type({ id: 'c' }, '5000'), holds: Move = (a) => a.expect({ visible: { id: 'c' }, value: '5000' });
+test('Bug, fails: the app unchecks a box again, or empties a field, right after it was as expected', async () => {
+  for (const [html, moves] of [
+    [BOX('setTimeout(()=>c.checked=false,30)'), [tap('알림 받기'), on]], [BOX('setTimeout(()=>c.checked=false,350)'), [tap('알림 받기'), on]], [FIELD("setTimeout(()=>c.value='',200)"), [typed, holds]],
+  ] as const) {
+    const r = await run(html, [...moves], { timeoutMs: 1_500 });
+    // What the message says depends on whether it was seen checked at all. The unit tests look at that.
+    assert.equal(r.status, 'failed', JSON.stringify(r));
+  }
+});
+test('Passes when a box stays checked, when it is put away, and when the app writes the same value in its own way', async () => {
+  for (const [html, moves] of [
+    [BOX(''), [tap('알림 받기'), on]], [BOX('setTimeout(()=>c.parentNode.remove(),200)'), [tap('알림 받기'), on]],
+    [FIELD(''), [typed, holds]], [FIELD("setTimeout(()=>c.value='5,000',200)"), [typed, holds]],
+  ] as const) { const r = await run(html, [...moves], { timeoutMs: 1_500 }); assert.equal(r.status, 'passed', JSON.stringify(r)); }
+});
+const QUIZ = (next: string) => `<div id="q"><h2>1번 문제</h2><p>고양이인가요?</p><label><input type="radio" id="c"> 네</label></div><script>q.onchange=()=>setTimeout(()=>{${next}},200)</script>`;
+test('Passes when the app goes on to the next question, where nothing is chosen yet', async () => {
+  const again = 'q.innerHTML=q.innerHTML.replace("1번","2번")', text = 'c.checked=false;document.querySelector("p").textContent="강아지인가요?"';
+  for (const next of [`${again}.replace("고양이","강아지")`, again, text, text.replace(';', ';setTimeout(()=>').concat(',60)'), `${again}.replace("고양이인가요?","여행 계획을 변경하지 못했나요?")`]) {
+    const r = await run(QUIZ(next), [tap('네'), on], { timeoutMs: 1_500 });
+    assert.equal(r.status, 'passed', next + JSON.stringify(r));
+    assert.equal(r.notes.filter((n) => /다음 문제처럼/.test(n)).length, 1, next + r.notes.join('\n'));
+  }
+  // The note says what to check instead, and then it is gone.
+  const r = await run(QUIZ(text), [tap('네'), see('강아지인가요?')], { timeoutMs: 1_500 });
+  assert.deepEqual([r.status, r.notes], ['passed', []], JSON.stringify(r));
+});
+test('Passes when the next question has to come from a slow server and the choice is cleared before that', async () => {
+  web.wait = 900;
+  const r = await run(QUIZ("c.checked=false;fetch('/wait').then(()=>document.querySelector('p').textContent='강아지인가요?')"), [tap('네'), on], { timeoutMs: 3_000 });
+  assert.equal(r.status, 'passed', JSON.stringify(r));
+  assert.match(r.notes.join(), /다음 문제처럼/);
+});
+test('Never passes without a word when the app has drawn everything anew and the choice is gone', async () => {
+  const anew = (from: string, to: string) => `<div id="q"><h1>설정</h1><label><input type="checkbox" id="c"> 알림 받기</label><p>${from}</p></div><script>q.onchange=()=>setTimeout(()=>{q.innerHTML=q.innerHTML.replace('${from}','${to}')},200)</script>`;
+  for (const [from, to, status] of [['이메일로 보냅니다', '저장하지 못했습니다. 다시 시도할까요?', 'failed'], ['Saved', 'Could not save your changes', 'failed'], ['저장됨', '저장 실패', 'failed'], ['조회 120', '조회 121', 'passed'], ['불러오는 중', '김하늘님의 설정', 'passed']] as const) {
+    const r = await run(anew(from, to), [tap('알림 받기'), on], { timeoutMs: 1_500 });
+    assert.equal(r.status, status, to + JSON.stringify(r));
+    if (status === 'passed') assert.match(r.notes.join(), /다음 문제처럼/, to);
+  }
+});
+test('Bug, fails: the app takes a choice back while something else on the screen changes', async () => {
+  const clock = '<p id="t">12:00:01</p>', back = (more: string) => `${clock}${BOX(`setTimeout(()=>{${more}},200)`)}<p id="e">이메일로 보냅니다</p>`;
+  for (const more of ["c.checked=false;t.textContent='12:00:02'", "document.querySelector('label').outerHTML=document.querySelector('label').outerHTML;t.textContent='12:00:02'", "c.checked=false;e.insertAdjacentHTML('afterend','<p>저장하지 못했습니다</p>')", 'c.checked=false;setTimeout(()=>e.remove(),700)']) {
+    const r = await run(back(more), [tap('알림 받기'), on], { timeoutMs: 1_500 });
+    assert.equal(r.status, 'failed', more + JSON.stringify(r));
+  }
+});
+test('Does not wait for a late answer until a message such as "Saved" is gone', async () => {
+  const says = (then: string) => BOX(`t.innerHTML='저장했습니다 <button>되돌리기</button>';setTimeout(()=>t.textContent='',3000);${then}`).concat('<p id="t"></p>');
+  for (const then of ["fetch('/never',{method:'POST'})", "fetch('/never2')"]) {
+    const r = await run(says(then), [tap('알림 받기'), on, tap('되돌리기')], { timeoutMs: 5_000 });
+    assert.equal(r.status, 'passed', then + JSON.stringify(r));
+    assert.match(r.notes.join('\n'), /이 요청에 아직 답이 없음/);
+  }
+  // "Saving…" says nothing yet, and neither does a number that goes up.
+  web.wait = 2_400;
+  for (const words of ['저장 중…', '알림 2개']) {
+    const r = await run(`${BOX(`t.textContent='${words}';fetch('/wait').then(()=>c.checked=false)`)}<p id="t">알림 1개</p>`, [tap('알림 받기'), on], { timeoutMs: 3_500 });
+    assert.equal(r.status, 'failed', words + JSON.stringify(r));
+    assert.match(r.steps.at(-1)!.error!, /되돌림/);
+  }
+});
+test('Does not wait for a box that was checked before the tap', async () => {
+  const app = await web.show('<input type="checkbox" id="c" checked aria-label="알림"><button>저장</button>', 1_500);
+  await app.tap({ text: '저장' });
+  const start = performance.now();
+  await app.expect({ visible: { id: 'c' }, checked: true });
+  assert.ok(performance.now() - start < 300);
+});
+test('Says so when the server has not answered yet, since it may still turn the box off', async () => {
+  const r = await run(BOX("fetch('/never')"), [tap('알림 받기'), on], { timeoutMs: 900 });
+  assert.equal(r.status, 'passed', JSON.stringify(r));
+  assert.match(r.notes.join('\n'), /이 요청에 아직 답이 없음: .*\/never/);
+});
+

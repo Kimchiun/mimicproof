@@ -53,7 +53,7 @@ interface Tool { input: Record<string, object>; needs?: string[]; readOnly?: boo
 export function serverFor(session: Session, journal: Journal, desk: Pick<RecordedTransport, 'begun' | 'keep'>): McpServer {
   const { host, secrets } = session, redact = (s: string) => secrets.redact(s), words = say().mcp, p = words.inputs, platform = { type: 'string', enum: host.platforms, description: p.platform }, text = (description: string) => ({ type: 'string', description }), failure = text(p.failure);
   const tools: Record<Name, Tool> = {
-    check_setup: { input: { platform }, readOnly: true, run: ({ platform }: { platform?: Platform }) => checkSetup(host, platform, redact) },
+    check_setup: { input: { platform, env: { type: 'array', items: { type: 'string', minLength: 1 }, maxItems: 20, description: p.env } }, readOnly: true, run: ({ platform, env }: { platform?: Platform; env?: string[] }) => checkSetup(host, platform, env ?? [], redact) },
     set_up_app: { input: { name: text(p.name), web: text(p.web), ...(host.platforms.includes('android') && { android: text(p.android) }), test_only: { type: 'boolean', description: p.testOnly } }, needs: ['name'], run: (a: Wanted) => setUpApp(host, a) },
     open_app: { input: { app: text(p.app), platform, failure }, needs: ['app'], run: (a: { app: string; platform?: Platform }, call) => session.open(a.app, a.platform, call) },
     look: { input: { find: text(p.find) }, readOnly: true, run: ({ find }: { find?: string }) => session.look(find) },

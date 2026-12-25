@@ -27,7 +27,7 @@ let dir = '';
 before(async () => { dir = await mkdtemp(join(tmpdir(), 'mimicproof-units-')); await writeFile(join(dir, 'login.yaml'), 'app: a\nsteps:\n  - tap: Log in\n  - expect: { visible: Hello }\n'); });
 after(async () => { await rm(dir, { recursive: true, force: true }); });
 
-const watching = (values: string[] = [], more: Partial<Watch> = {}): Watch => ({ driver: undefined as never, values: new Set(values), known: new Set(), strayed: false, passed: false, home: () => true, origin: () => undefined, device: () => undefined, gone: () => false, ...more });
+const watching = (values: string[] = [], more: Partial<Watch> = {}): Watch => ({ driver: undefined as never, values: new Set(values), known: new Set(), strayed: false, passed: false, home: () => true, origin: () => undefined, device: () => undefined, gone: () => false, answers: async () => true, ...more });
 const sight = (scope: 'names' | 'text', w = watching()): Sight => ({ scope, watch: w, redact: (s) => s.replaceAll('sesame', '(hidden value)'), tell: (s) => s.replaceAll('sesame', '(hidden value)'), sure: [] });
 
 test('A page belongs to the app only at the same host and port', () => {
@@ -80,6 +80,7 @@ test('Our own advice stays when the rest of a message is left out', () => {
   assert.match(own(`Choose x from Kim: ${m.hiddenBox}`), /draws its own/);
   assert.equal(own(`Kim\n  ${m.ownList('"Express to Kim"', '"x"')}`).includes('Kim'), false);
   assert.match(own(`Kim\n  ${m.ownList('"Express to Kim"', '"x"')}`), /Write two steps/);
+  for (const [said, advice] of [[m.buttonList('Kim', 'Kim', 'Kim'), /write two steps/], [m.overRow('Kim'), /tap the row first/], [m.rowLost.bare('Kim'), /nothing else in its row/]] as const) { assert.match(own(`Kim\n  ${said}`), advice); assert.doesNotMatch(own(`Kim\n  ${said}`), /Kim/); }
   const source = readFileSync('src/drivers/web-page.ts', 'utf8'), known = [...source.match(/FORMATS: Record<string, string> = \{([^}]*)\}/)![1]!.matchAll(/: '([^']+)'/g)].map((x) => x[1]!);
   assert.deepEqual([...FORMATS].sort(), known.sort());
   for (const f of FORMATS) assert.ok(own(`Kim ${say().cause.format(f)}`).endsWith(say().cause.format(f)), f);
@@ -109,6 +110,12 @@ test('Notes and errors with text of the app are only counted', () => {
   const events = [{ at: 0, source: 'app', level: 'error', message: 'Kim' }, { at: 0, source: 'network', level: 'error', message: 'GET /kim', status: 503 }, { at: 0, source: 'network', level: 'error', message: 'POST /kim', status: 401, usual: true }, { at: 0, source: 'app', level: 'info', message: 'Kim', dialog: 'Kim?' }, { at: 0, source: 'app', level: 'info', message: 'Kim', dialog: 'Kim?', usual: true }] as const;
   const e = eventsOf(events, sight('names'));
   assert.deepEqual([e.own.appErrors, e.own.serverSaidNo, e.app], [{ count: 2, serverAnswered: [503] }, [401], {}]);
+  // Its address stays here in both ranges.
+  const opened = (scope: 'names' | 'text', window: 'open' | 'closed' = 'open') => eventsOf([{ at: 0, source: 'app', level: 'info', message: 'A new window: http://localhost/kim', window }], sight(scope));
+  assert.deepEqual([opened('names'), opened('text')], [{ own: { newWindow: say().mcp.newWindow }, app: {} }, { own: { newWindow: say().mcp.newWindow }, app: {} }]);
+  // A link to a file opens a window that is gone at once.
+  assert.deepEqual(opened('text', 'closed'), { own: {}, app: {} });
+  assert.match(whyOf(faultOf(fail('exists', `text="x"\n  ${m.newWindow('link name="Kim"')}`), true), sight('names')).own, /new window/);
   // A question is not a message that was closed.
   assert.equal((e.own.dialogs as string[]).length, 1);
   assert.doesNotMatch(JSON.stringify(e), /kim/i);
@@ -171,6 +178,9 @@ test('An expected value is made wrong in the part that the check is about', () =
   assert.deepEqual(wrong('expect: { visible: Pay, enabled: false }'), { visible: 'Pay', enabled: true });
   assert.deepEqual(wrong('expect: { notVisible: Apple }'), { visible: 'Apple' });
   assert.deepEqual(wrong('expect: { visible: { role: list } }'), { notVisible: { role: 'list' } });
+  // This one needs words that were there before the action. Wrong ones were not, so it fails.
+  assert.deepEqual(wrong('expect: { still: 1 item left }'), { still: '1 item left ~ not this ~' });
+  assert.deepEqual(wrong('expect: { still: { text: 2, row: Apple } }'), { still: { text: '2 ~ not this ~', row: 'Apple' } });
   assert.equal(entriesOf(`- ${madeWrong('expect: { visible: 4.50 }')}`, dir).length, 1);
 });
 

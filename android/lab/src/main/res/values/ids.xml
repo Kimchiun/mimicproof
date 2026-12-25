@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="result" type="id" />
+    <item name="start" type="id" />
+    <item name="pay" type="id" />
+    <item name="veil" type="id" />
+    <item name="group" type="id" />
+    <item name="bar" type="id" />
+    <item name="note" type="id" />
+    <item name="rows" type="id" />
+</resources>

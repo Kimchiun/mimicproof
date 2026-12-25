@@ -97,3 +97,49 @@ test('An error that the browser has cut does not tell whether the beginning of a
     }
   } finally { await tool.close(); await p.remove(); await app.close(); }
 });
+
+test('No call tells a right beginning of a secret on the screen from a wrong one', async () => {
+  const secret = 'Vq7Zx81kGwLm2xYz', other = 'correct horse battery';
+  const app = await site(() => `<!doctype html><title>Shop</title><h1>Shop</h1><p>Key: ${secret} (copied)</p><p>Phrase ${other} is on</p><button data-testid="${secret}">Open</button><input placeholder="${secret}"><ul><li><span>Key ${secret}</span> <button>Delete</button><li><span>Pear</span> <button>Delete</button></ul>
+<button onclick="try{JSON.parse('${secret} is not')}catch(e){document.querySelector('#e').textContent='Error: '+e.message}">Read</button><p id=e></p>`);
+  const p = await Project.create({ 'mimicproof.config.yaml': configFor({ shop: { url: app.url, more: '    test_only: true\n    ai: text\n' } }, 'timeoutMs: 300\n') });
+  await p.let('shop', 'text');
+  const tool = await connect(p, { env: { SHOP_PASSWORD: secret, OTHER_TOKEN: other } });
+  const plain = (r: Said, word: string) => r.text.replaceAll(word, 'WORD').replace(/app-data \w+/g, 'app-data').replace(/mimicproof-report\/[^"]+/g, 'report').replace(/\d+(?:\.\d+)?s\b/g, 'time').replace(/"failure": "\w+"/g, '"failure"');
+  try {
+    const answers = async (word: string, line: string) => {
+      const step = line.replace('*', `"${word}"`), said = [await tool.call('open_app', { app: 'shop' }), await tool.call('do_step', { step: 'tap: Read' }), await tool.call('do_step', { step })];
+      await p.write('tests/try.yaml', YAML('tap: Read', step));
+      return [...said, await tool.call('run_tests', { files: ['tests/try.yaml'] })].map((r) => plain(r, word));
+    };
+    for (const [line, right, wrong] of [
+      ['expect: { visible: * }', 'Vq7Zx', 'Vq7ZQ'], ['tap: *', 'Vq7Zx81kG', 'Vq7Zx81kQ'], ['tap: { id: * }', 'Vq7Zx', 'Vq7ZQ'], ['tap: { text: Delete, row: * }', 'Vq7Zx', 'Vq7ZQ'], ['expect: { notVisible: * }', 'horse', 'mouse'],
+    ] as const) {
+      const [a, b] = [await answers(right, line), await answers(wrong, line)];
+      assert.deepEqual(a, b, line);
+      assert.ok(!a.join('').includes('Vq7Z'), a.join('\n'));
+    }
+  } finally { await tool.close(); await p.remove(); await app.close(); }
+});
+
+test('No call tells whether the AI tool has guessed what is in a field, or the beginning of what people have written', async () => {
+  const app = await site(() => '<!doctype html><title>Desk</title><h1>Desk</h1><label>City <input value="Lisbon office"></label><label>Mine <input></label><div contenteditable><p>Meeting with Dooly at noon</p></div><p>Ready for today</p><button>Save</button>');
+  const p = await Project.create({ 'mimicproof.config.yaml': configFor({ desk: { url: app.url, more: '    test_only: true\n    ai: text\n' } }, 'timeoutMs: 300\n') });
+  await p.let('desk', 'text');
+  const tool = await connect(p), plain = (r: Said, word: string) => r.text.replaceAll(word, 'WORD').replace(/app-data \w+/g, 'app-data').replace(/\d+(?:\.\d+)?s\b/g, 'time').replace(/"failure": "\w+"/g, '"failure"');
+  try {
+    const answer = async (word: string, line: string) => { await tool.call('open_app', { app: 'desk' }); return plain(await tool.call('do_step', { step: line.replace('*', `"${word}"`) }), word); };
+    for (const [line, right, wrong] of [
+      ['expect: { visible: * }', 'Lisbon office', 'London office'], ['tap: *', 'Lisbon office', 'London office'], ['expect: { visible: * }', 'Lisbon', 'London'],
+      ['expect: { visible: * }', 'Meeting with', 'Meating with'], ['tap: *', 'Meeting', 'Meating'], ['expect: { notVisible: * }', 'Dooly', 'Dolly'], ['tap: { text: Save, row: * }', 'Meeting with', 'Meating with'],
+    ] as const) assert.equal(await answer(right, line), await answer(wrong, line), `${line} ${right}`);
+    // The reason is told all the same, with what else is on the screen.
+    assert.match(await answer('Lisbon office', 'expect: { visible: * }'), /<app-data[^]*not on the screen[^]*Save/i);
+    assert.match(await answer('Ready for', 'expect: { visible: * }'), /WORD today/);
+    // It has typed this itself, so it may know where it is.
+    await tool.call('open_app', { app: 'desk' });
+    await tool.call('do_step', { step: 'type: { into: Mine, text: Harbor }' });
+    assert.match((await tool.call('do_step', { step: 'expect: { visible: Harbor }' })).text, /Mine/);
+  } finally { await tool.close(); await p.remove(); await app.close(); }
+});
+

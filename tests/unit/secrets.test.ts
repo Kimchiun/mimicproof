@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { dropRest, hideIn, hideTorn, looksSecret, secretsIn, secretsNamedIn, spareFor, traces, withoutTorn } from '../../src/core/secrets.ts';
+import { dropRest, hideIn, hideTorn, isShort, looksSecret, secretsIn, secretsNamedIn, spareFor, traces, withoutPiece, withoutTorn } from '../../src/core/secrets.ts';
 import { say } from '../../src/i18n/index.ts';
 
 const hide = (secret: string, text: string) => { const all = traces(secret); return all.length ? hideIn(text, new RegExp(all.join('|'), 'giu')) : text; };
@@ -105,6 +105,16 @@ test('Hides what is left of a secret where the browser has cut an error, and lea
   assert.equal(withoutTorn(json('', 'Vq7Zx81kGw', '...')), withoutTorn(json('...', 'nothing at all', '')));
   assert.equal(withoutTorn('{token: Vq7Zx\u2026m2xYz}', true), undefined);
   for (const said of ['{a: 1, b: 2, \u2026}', 'Saving\u2026 failed', 'The end']) assert.equal(withoutTorn(said), said);
+});
+
+test('Of a JSON error in a text of the app, an AI tool only gets words that are the same whatever was in it', () => {
+  const json = (words: string) => `Not saved. (Unexpected token 'V', ${words} is not valid JSON)`, left = json('\u2026');
+  for (const words of ['"Vq7Zx81kGw"...', '..."GwLm2xYz"', '"Internal S"...', '"a <!DOCTYP"...', '"my undefined"']) assert.equal(withoutPiece(json(words)), left);
+  assert.equal(withoutPiece(json('"<!DOCTYPE "...')), json('<!DOCTYPE \u2026'));
+  assert.equal(withoutPiece(json('"<html><hea"...')), json('<html\u2026'));
+  assert.equal(withoutPiece('"undefined" is not valid JSON'), 'undefined is not valid JSON');
+  for (const words of ['"Vq7Zx81kGw"...', '"<!DOCTYPE "...']) { const once = withoutPiece(json(words)); assert.equal(withoutPiece(once), once); assert.ok(isShort(once)); }
+  for (const said of ['Saving\u2026 is not done', '"Vq7Zx" is not valid', left.replace('\u2026', 'it')]) { assert.equal(withoutPiece(said), said); assert.ok(!isShort(said)); }
 });
 
 test('A long error of the app does not keep the tool busy', () => {

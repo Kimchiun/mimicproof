@@ -102,3 +102,40 @@ test('Says so if the button is not in the window, or is there twice', async () =
 });
 
 test('A window that is not on the screen changes nothing', async () => stops(await run(PAGE, '- tap: Pay'), /^(?![\s\S]*popups)[\s\S]*not on the screen/));
+
+test('Finds the button of the window by the word on it, although the page has one that is really called that', async () => {
+  const html = `${PAGE}<div id="w" style="${FULL};background:#0008"><div style="${CARD}">${INNER}<button aria-label="Dismiss the offer" onclick="w.remove()">Close</button></div></div>`;
+  const r = await run(html, ORDER, [{ ...OFFER, tap: { role: 'button', name: 'Close' } }]);
+  passes(r);
+  assert.deepEqual(closed(r), [CLOSED]);
+});
+
+for (const [what, html] of [
+  ['a card in a layer over the whole screen', (inner: string) => `<div style="${FULL};background:#0008"><div style="${CARD}">${inner}</div></div>`],
+  ['a box with the layer next to it', (inner: string) => `<div><div style="${FULL};background:#0008"></div><div role="dialog" style="position:fixed;inset:200px auto auto 0;width:400px;height:300px;background:#fff">${inner}</div></div>`],
+  ['<dialog>', (inner: string) => `<dialog id="w">${inner}</dialog><script>w.showModal()</script>`],
+] as const) test(`Says what the window in the way says if the config file has it in other words: ${what}`, async () => {
+  const near = await run(PAGE + html(INNER.replace('Special offer', 'Special offers for you') + X), '- tap: Order');
+  stops(near, /in the way[\s\S]*Under popups in mimicproof\.config\.yaml, a window is written as "Special offer", but the one in the way says "Special offers for you"/i);
+  const other = await run(PAGE + html(`<h2>Use cookies?</h2>${X}`), '- tap: Order');
+  stops(other, /The window in the way is not under popups in mimicproof\.config\.yaml\. Written there: "Special offer"\. In the window: "Use cookies\?", "Close"/);
+});
+test('Does not take an error for a window of the config file because of its button or a part of a word', async () => {
+  const cover = (inner: string) => `${PAGE}<div id="w" style="${FULL};background:#0008"><div style="${CARD}">${inner}</div></div>`, error = '<p>Something went wrong. Your address was not saved.</p>';
+  for (const [listed, inner] of [
+    ['We use cookies', `${error}<button>OK</button>`], ['We use cookies', `<h2>OK</h2>${error}`], ['Is this still your address?', `<h2>Address</h2>${error}`], ['Close the offer', `${error}<button>Close</button>`],
+    ['알림을 확인하세요', '<p>주소를 저장하지 못했습니다.</p><button>확인</button>'], ['알림을 확인하세요', '<h2>확인</h2><p>주소를 저장하지 못했습니다.</p>'],
+  ] as const) stops(await run(cover(inner), '- tap: Order', [{ visible: { text: listed }, tap: { text: 'OK' } }], 700), /^(?![\s\S]*is written as)[\s\S]*The window in the way is not under popups/);
+  // These may be the same window. People decide.
+  for (const [listed, inner, says] of [
+    ['We use cookies', '<p>We use cookies to remember you.</p>', 'We use cookies to remember you.'], ['Special offer for you', '<h2>Special offer</h2>', 'Special offer'],
+    ['쿠키를 사용', '<p>이 사이트는 쿠키를 사용합니다</p>', '이 사이트는 쿠키를 사용합니다'], ['使用 Cookie', '<p>我们使用 Cookie 来记住您</p>', '我们使用 Cookie 来记住您'],
+  ] as const) stops(await run(cover(`${inner}<button>OK</button>`), '- tap: Order', [{ visible: { text: listed }, tap: { text: 'OK' } }], 700), new RegExp(`is written as "${listed}", but the one in the way says "${says}"\\. If that is the same window, [^\\n]*Never list an error message there`));
+  stops(await run(cover(`${error}<button>Accept all cookies</button>`), '- tap: Order', [{ visible: { role: 'button', name: 'Accept all cookie' }, tap: { text: 'OK' } }], 700), /is written as "button Accept all cookie", but the one in the way says "Accept all cookies"/);
+});
+test('Says the same if the window covers what a check looks for, and nothing if no window is in the way', async () => {
+  stops(await run(`${PAGE}<div style="${FULL};background:#fff">${INNER.replace('Special offer', 'Special ofer')}</div>`, '- expect: { visible: Apple }'), /written as "Special offer", but the one in the way says "Special ofer"/);
+  stops(await run(PAGE.replace('<button onclick="n', '<button disabled onclick="n'), '- tap: Order'), /^(?![\s\S]*popups)[\s\S]*disabled/);
+  // Without the list there is nothing to correct.
+  stops(await run(`${PAGE}<div style="${FULL};background:#fff">${INNER}</div>`, '- tap: Order', []), /^(?![\s\S]*popups)[\s\S]*in the way/);
+});

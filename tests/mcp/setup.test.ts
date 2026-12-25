@@ -4,7 +4,7 @@ import { after, before, test } from 'node:test';
 import { isNear } from '../../src/mcp/setup.ts';
 import { Project, connect, site, type Said, type Tool } from './tool.ts';
 
-const app = await site((path) => (path === '/moved' ? undefined : '<h1>Hello</h1>'));
+const asked: string[] = [], app = await site((path) => { asked.push(path); return path === '/moved' ? undefined : '<h1>Hello</h1>'; });
 let p: Project, t: Tool;
 before(async () => { p = await Project.create({}); t = await connect(p); });
 after(async () => { await t.close(); await app.close(); await p.remove(); });
@@ -60,6 +60,40 @@ test('An address outside is not asked before the user has allowed the app', asyn
   await p.write(CONFIG, before);
   for (const near of ['http://localhost:1/', 'http://a.localhost/', 'http://127.0.0.1/', 'http://[::1]/', 'http://192.168.0.7/', 'http://10.1.2.3/', 'http://172.20.0.1/', 'http://2130706433/']) assert.ok(isNear(near), near);
   for (const far of ['http://localhost.evil.example/', 'http://127.0.0.1.evil.example/', 'http://8.8.8.8/', 'http://172.32.0.1/', 'http://10.evil.example/']) assert.ok(!isNear(far), far);
+});
+
+test('Before the user has allowed an app, only its first page is asked for', async () => {
+  const before = await p.file(CONFIG), url = new URL('/restart?now=1', app.url).href;
+  asked.length = 0;
+  assert.equal((await add({ name: 'near', web: url })).own.app.answers, true);
+  assert.equal((await t.call('check_setup')).own.apps.find((a: { name: string }) => a.name === 'near').answers, true);
+  assert.deepEqual([...new Set(asked)], ['/']);
+  await p.let('near', 'names');
+  assert.equal((await t.call('check_setup')).own.apps.find((a: { name: string }) => a.name === 'near').answers, true);
+  assert.ok(asked.some((path) => path.startsWith('/restart')), asked.join());
+  await p.write(CONFIG, before);
+});
+
+test('It can be asked beforehand whether environment variables have a value, but not what is in them', async () => {
+  const own = await Project.create({}), v = await connect(own, { env: { SHOP_PASSWORD: 'shop-pass-1', SHOP_CITY: 'Seoul-22', EMPTY_PASSWORD: ' ', AWS_SECRET: 'aws-secret-1' } });
+  try {
+    await v.call('set_up_app', { name: 'shop', web: app.url });
+    const good = await v.call('check_setup', { env: ['SHOP_PASSWORD'] }), bad = await v.call('check_setup', { env: ['SHOP_PASSWORD', 'SHOP_PIN', 'EMPTY_PASSWORD', 'AWS_SECRET'] }), last = (r: Said) => (r.own.checks as { ok: boolean; what: string; fix?: string }[]).slice(-bad.own.checks.length + good.own.checks.length - 1);
+    assert.equal(good.own.ready, true, good.text);
+    assert.deepEqual(good.own.checks.at(-1), { ok: true, what: 'SHOP_PASSWORD has a value' });
+    assert.equal(bad.own.ready, false);
+    assert.deepEqual(last(bad).map((c) => [c.ok, c.what]), [[true, 'SHOP_PASSWORD has a value'], [false, 'SHOP_PIN cannot be used'], [false, 'EMPTY_PASSWORD cannot be used'], [false, 'AWS_SECRET cannot be used']]);
+    assert.match(last(bad)[1]!.fix!, /SHOP_PIN is not set here\. Ask the user to set it[\s\S]*Do not ask for the value/);
+    assert.match(last(bad)[3]!.fix!, /belongs to another program/);
+    // Something that is not a password only goes into other fields once the user has chosen it.
+    const city = await v.call('check_setup', { env: ['SHOP_CITY'] });
+    assert.equal(city.own.ready, true);
+    assert.match(city.own.checks.at(-1).note, /a field that asks for a password[\s\S]*: npx mimicproof ai shop --env SHOP_CITY$/);
+    await own.let('shop', 'names', ['SHOP_CITY']);
+    const chosen = await v.call('check_setup', { env: ['SHOP_CITY'] });
+    assert.deepEqual([chosen.own.checks.at(-1), chosen.own.apps[0].mayType], [{ ok: true, what: 'SHOP_CITY has a value' }, ['SHOP_CITY']]);
+    assert.doesNotMatch(good.text + bad.text + city.text + chosen.text, /shop-pass-1|aws-secret-1|Seoul-22/);
+  } finally { await v.close(); await own.remove(); }
 });
 
 test('A password in the config file is not shown, also not if the file is wrong', async () => {

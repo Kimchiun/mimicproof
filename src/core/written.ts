@@ -10,9 +10,11 @@ const UNQUOTED = /\b(text|name|row|into|from|option|under|tap|visible|notVisible
 /**
  * Whether a message shows something that a field held, or that somebody wrote into the app. A long value may have been cut off.
  * A short one only counts in quotes, or nearly every message would have it. There it may be one word of several, unless it is a number.
+ * said: what the reader has written. Where a message only repeats that, it shows nothing. If it were held back for that, the reader would know that a field has the same in it.
  */
-export function holdsValue(message: string, values: ReadonlySet<string>): boolean {
-  const m = flat(message.replace(UNQUOTED, '$1: "$2"'));
+export function holdsValue(message: string, values: ReadonlySet<string>, said: Iterable<string> = []): boolean {
+  let m = flat(message.replace(UNQUOTED, '$1: "$2"'));
+  if (values.size) for (const word of said) for (const w of new Set([flat(word), flat(JSON.stringify(word).slice(1, -1))])) if (w.trim()) m = m.replaceAll(`"${w}"`, '""');
   let quotes: string[] | undefined;
   for (const value of values) {
     const v = flat(value).trim(), told = flat(JSON.stringify(value).slice(1, -1)).trim();

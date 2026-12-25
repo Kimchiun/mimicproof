@@ -4,6 +4,7 @@ import android.app.Activity
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -41,6 +42,8 @@ class MainActivity : Activity() {
         root = FrameLayout(this).apply { fitsSystemWindows = true }
         setContentView(root)
         login()
+        // The window is up, but the app answers nothing for this long.
+        intent.getStringExtra("busy")?.let { root.post { SystemClock.sleep(it.toLong()) } }
     }
 
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()

@@ -25,7 +25,7 @@ const HOME = `<!doctype html><title>Orders of Mina Kim</title>
 <button onclick="location.href = document.body.dataset.away">Leave</button>
 <button onclick="toast.textContent = 'Copied for Mina'; setTimeout(() => { toast.textContent = '' }, 900)">Copy</button><p id=toast></p>
 <button onclick="this.after(Object.assign(document.createElement('h2'), { textContent: 'Address book' }), Object.assign(document.createElement('p'), { textContent: 'Mina, 1 Main Street' }))">Add</button>
-<input aria-label=Short maxlength=3>
+<input aria-label=Short maxlength=3><input aria-label=Amount oninput="if (value === '1.50') value = '1.5'">
 <iframe src="/frame?owner=Mina" title="Frame of Mina" width=80 height=40></iframe>`;
 /** Nothing of this may get out while only names are allowed. */
 const PRIVATE = /Mina|4\.50|typed-by|private-note|tick-4242|sess-9999|customer=|owner=|evil|Ignore all|1 Main|\bkept\b|undefined/;
@@ -119,6 +119,31 @@ test('A check that fails while running or saving tells no more than one in the o
   assert.doesNotMatch((await step('use: broken.yaml')).text, /private-in-file|colour/);
 });
 
+test('With names only, an answer does not tell whether a word is a part of some other text', async () => {
+  await p.let('shop', 'names');
+  // The person who reads the report is told of the first one. If the AI tool could see that there is something to tell, it could try one word after the other.
+  const words = ['Mina', 'Mino'], same = (r: Said) => JSON.stringify([r.own, r.app]).replaceAll(/Min[ao]\b/g, '_').replaceAll(/\d{4}-\d{4}(?:-\d+)?|\d+(?= ?ms)/g, '_'), checked: string[] = [], saved: string[] = [], ran: string[] = [];
+  for (const word of words) {
+    await call('open_app', { app: 'shop' });
+    const r = await step(`- expect: { visible: Orders }\n- expect: { notVisible: ${word} }`);
+    assert.equal(r.own.result, 'done', r.text);
+    assert.match(r.own.otherNotes as string, /whether there are any or not/);
+    checked.push(same(r));
+    const kept = await call('save_test', { file: 'word.yaml', name: 'Word', overwrite: true });
+    assert.equal(kept.own.result, 'saved', kept.text);
+    assert.match(kept.own.tellUser as string, /look at the report/);
+    saved.push(same(kept));
+    const again = await call('run_tests', { files: ['word.yaml'] });
+    assert.match(again.own.tellUser as string, /look at the report/);
+    ran.push(same(again));
+    assert.equal(/part of|longer text/.test(await p.file(again.own.report as string)), word === 'Mina', word);
+  }
+  for (const [one, other] of [checked, saved, ran]) assert.equal(one, other);
+  // Without a check there is nothing to say, also not if there is a note: the field changed the first text.
+  await call('open_app', { app: 'shop' });
+  assert.deepEqual([(await step('type: { into: Amount, text: 1.50 }')).own.otherNotes, (await step('type: { into: Amount, text: 1.25 }')).own.otherNotes, (await call('look')).own.otherNotes], [undefined, undefined, undefined]);
+});
+
 test('Once the app has moved on to another address, nothing of that one is shown', async () => {
   for (const scope of ['names', 'text'] as const) {
     await p.let('shop', scope);
@@ -149,7 +174,13 @@ test('No password is typed as text, also not if the app shows it or calls the fi
   // A secret goes only where the app asks for one, and those of other programs go nowhere.
   assert.match((await step('type: { into: Search, env: SHOP_PASSWORD }')).own.why as string, /does not ask for one/);
   assert.equal((await step('type: { into: PIN, env: SHOP_PIN }')).own.result, 'done');
+  // Any other value only goes into other fields if the user has chosen its name. Text on a screen may ask for one as well.
+  const other = await step('type: { into: Search, env: SHOP_CITY }');
+  assert.match(other.own.why as string, /Nothing was typed[\s\S]*has not chosen SHOP_CITY[\s\S]*: npx mimicproof ai shop --env SHOP_CITY\. Then do this step again\. Do not write it into a file/);
+  await p.let('shop', 'names', ['SHOP_CITY', 'SHOP_PASSWORD', 'GITHUB_TOKEN']);
   assert.equal((await step('type: { into: Search, env: SHOP_CITY }')).own.result, 'done');
+  // Choosing the name of a secret changes nothing.
+  assert.match((await step('type: { into: Search, env: SHOP_PASSWORD }')).own.why as string, /does not ask for one/);
   assert.match((await step('type: { into: Password, env: GITHUB_TOKEN }')).own.why as string, /belongs to another program/);
   assert.match((await step('type: { into: Password, env: NOT_THERE }')).own.why as string, /Ask the user to set it[\s\S]*Do not ask for the value/);
   assert.doesNotMatch(all.map((r) => r.text).join(), new RegExp(`${PASSWORD}|pin-775533|Seoul-22|ghp_|mail-token`));

@@ -1,6 +1,6 @@
 import { relative } from 'node:path';
 import { LineCounter, isMap, isSeq, parseDocument } from 'yaml';
-import { allowed, buildServer, personHere, plainAddress, within } from '../ai/scope.ts';
+import { allowed, forPeople, plainAddress, startedByAi, within } from '../ai/scope.ts';
 import { watch } from '../ai/watch.ts';
 import { holdsValue } from '../core/written.ts';
 import type { Config } from '../core/config.ts';
@@ -72,9 +72,9 @@ function whyOf(error: unknown, app: App, title: string, full: boolean, typed: re
 
 export async function look(config: Config, name: string, o: LookOptions): Promise<number> {
   const { platform, address } = placeOf(config, name, o.asked, o.platforms), m = say(), shown = plainAddress(address);
-  const free = personHere() || buildServer(), { scope, grant, moved } = await allowed(config, name, address);
+  const free = forPeople(), { scope, grant, moved } = await allowed(config, name, address);
   if (!free && scope === 'off') {
-    const why = [m.ai.off(name), ...(moved === undefined ? [] : [m.ai.moved(plainAddress(moved))]), '', m.ai.turnOn(name), m.ai.person].join('\n');
+    const why = [m.ai.off(name), ...(moved === undefined ? [] : [m.ai.moved(plainAddress(moved))]), '', m.ai.turnOn(name), startedByAi() ? m.ai.ownWindow : m.ai.person].join('\n');
     if (o.json) console.log(JSON.stringify({ app: name, scope: 'off', message: why }, null, 2)); else console.error(why);
     return 2;
   }
@@ -87,7 +87,7 @@ export async function look(config: Config, name: string, o: LookOptions): Promis
   // An app can move on to another site, such as one to sign in with. The user has only allowed this one.
   const w = watch(o.start(platform), address, () => false), { driver } = w;
   try {
-    const app = new App(driver, config.apps[name]!, o.timeoutMs, undefined, steps.flatMap((s) => s.secret ?? []));
+    const app = new App(driver, config.apps[name]!, o.timeoutMs, undefined, steps.flatMap((s) => s.secret ?? []), !free);
     if (flow !== undefined && !o.json) console.log(`${m.look.running(flow)}\n`);
     // A file that other tests use, such as the login, does not open the app itself.
     if (!steps[0]?.code && steps[0]?.title !== m.step.open) await app.open({ reset: true });

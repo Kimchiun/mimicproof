@@ -7,13 +7,14 @@ import { after, before, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { chromium, type Browser, type BrowserContextOptions, type Page } from 'playwright';
 import { startShop } from '../../examples/shop-web/server.ts';
+import { forPeople } from '../people.ts';
 
 /** Every way in which the example shop can be broken. */
 const BUGS = ['pay-later', 'login-noop', 'login-reject', 'list-empty', 'list-missing', 'price-wrong', 'order-disabled', 'pay-missing', 'veil-stuck', 'crash'];
 const PASSWORD = 'shop-pass-1', cli = resolve('src/cli.ts');
 let dir = '', shop: Awaited<ReturnType<typeof startShop>>, browser: Browser, many = '', shown = '';
 const run = (...args: string[]) => new Promise<{ code: number; out: string }>((done) => {
-  const { MIMICPROOF_LANG: _, ...env } = process.env;
+  const { MIMICPROOF_LANG: _, ...env } = forPeople();
   execFile(process.execPath, [cli, 'test', ...args], { cwd: dir, encoding: 'utf8', env: { ...env, SHOP_PASSWORD: PASSWORD } }, (e, out, err) => done({ code: Number(e?.code ?? 0), out: out + err }));
 });
 const pathIn = (out: string) => join(dir, out.match(/^Report: (.+\.html)$/m)![1]!);

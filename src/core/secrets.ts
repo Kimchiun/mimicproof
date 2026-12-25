@@ -106,6 +106,23 @@ function pieceIn(s: string): [start: number, end: number] | undefined {
   }
   return undefined;
 }
+/** The words before such a piece. */
+const BEFORE_PIECE = /Unexpected token '[^]{1,2}', (?=(?:\.\.\.)?\\{0,8}")/g;
+/** Changes every such piece in a text of the app. An app may have put the error into a longer text or in quotes once more, or have left out its end. */
+function pieces(s: string, on: (piece: string) => string): string {
+  let made = '', from = 0;
+  for (const { index, 0: words } of s.matchAll(BEFORE_PIECE)) {
+    const start = index + words.length, open = s.indexOf('"', start);
+    if (start < from) continue;
+    let end = s.indexOf(' is not valid JSON', open);
+    while (end >= 0 && !(end - 1 > open && s[end - 1] === '"') && !(end - 4 > open && s.endsWith('"...', end))) end = s.indexOf(' is not valid JSON', end + 1);
+    if (end < 0) end = s.length;
+    made += s.slice(from, start) + on(s.slice(start, end));
+    from = end;
+  }
+  const rest = made + s.slice(from), at = pieceIn(rest);
+  return at ? rest.slice(0, at[0]) + on(rest.slice(...at)) + rest.slice(at[1]) : rest;
+}
 /** This much of a secret has to be there. Less than that is in many other texts. */
 const PIECE = 4;
 /**
@@ -122,15 +139,21 @@ export function hideTorn(s: string, secrets: Iterable<string>, cut?: boolean): s
     const end = i < length - 1 ? before(part) : 0, kept = end ? part.slice(0, -end) + hidden : part, start = i ? after(kept) : 0;
     return start ? hidden + kept.slice(start) : kept;
   }).join('');
-  const at = pieceIn(s), told = at ? s.slice(0, at[0]) + around(s.slice(...at), /(\\?"\.\.\.|\.\.\.\\?")/) + s.slice(at[1]) : s;
+  const told = pieces(s, (piece) => around(piece, /(\\{0,8}"\.\.\.|\.\.\.\\{0,8}")/));
   return cut ? around(told, /(\u2026)/) : told;
 }
 /** The same for an AI tool: leaves out what the browser has cut, with a secret in it or without. Returns undefined if nobody can tell where that is. */
-export function withoutTorn(s: string, cut?: boolean): string | undefined {
-  if (cut) return undefined;
-  const at = pieceIn(s);
-  return at ? `${s.slice(0, at[0])}\u2026${s.slice(at[1])}` : s;
-}
+export const withoutTorn = (s: string, cut?: boolean): string | undefined => (cut ? undefined : withoutPiece(s));
+/** The same for a text that the app shows. An app may show such an error itself. */
+export const withoutPiece = (s: string): string => pieces(s, (piece) => { const at = FIXED.exec(piece); return at?.[1] ? `${at[1]}\u2026` : at?.[2] ?? '\u2026'; });
+/**
+ * What a piece may begin with, or be, without telling anything: these words are ours, and nothing here is compared with a secret.
+ * A page in place of JSON, and a value that the app has forgotten to fill in, are what most of these errors are about.
+ * They are told without quotes. A reason goes through here again as a part of a longer text, and must come out the same.
+ */
+const FIXED = /^\\{0,8}"(?:\s{0,4}(<!DOCTYPE |<html)|(undefined|NaN|Infinity|\[object Object\])\\{0,8}"$)/i;
+/** Whether something was left out of this text for an AI tool. */
+export const isShort = (s: string): boolean => /Unexpected token '[^]{1,2}', (?:<!DOCTYPE |<html)?\u2026|(?:^|[\s:(])\u2026 is not valid JSON/i.test(s);
 
 /** Whether something with this name holds a secret. PWD alone is the current folder. */
 export const looksSecret = (name: string): boolean => !/^(?:OLD)?PWD$/.test(name) && /pass|secret|token|credential|api_?key|(?:^|[_-])(?:pw|pwd|key|pin|otp|auth|sig)(?:[_-]|$)/i.test(name.replace(/([a-z\d])([A-Z])/g, '$1_$2'));

@@ -50,7 +50,7 @@ export async function runTests(session: Session, files: string[], platform: Plat
         w.strayed = false;
         w.passed = !w.home();
         for (const s of flow.steps) if (s.file === flow.file && s.typed && 'text' in s.typed) w.known.add(s.typed.text);
-        const result = await runSteps(flow.name, flow.steps, place.settings, w.driver, { timeoutMs, outDir: resolve(root, OUTPUT_DIR), secrets: secrets.list(), onStep: () => call.progress(++count, total, m.running(file)) });
+        const result = await runSteps(flow.name, flow.steps, place.settings, w.driver, { timeoutMs, outDir: resolve(root, OUTPUT_DIR), secrets: secrets.list(), forAi: true, onStep: () => call.progress(++count, total, m.running(file)) });
         ran.push({ name: flow.name, file: flow.file, app: flow.app, address: place.address, platform: place.platform, steps: flow.steps, result });
         const own = flow.steps.flatMap((s) => (s.file === flow.file ? [hidden(s.title)] : [])), told = resultOf(result, own, sight, (i) => isCheck(flow.steps[i]!)), failed = result.steps.at(-1)?.error === undefined ? undefined : flow.steps[result.steps.length - 1];
         const on: On = { app: place.name, address: plainAddress(place.address), device: w.device() ?? place.platform };
@@ -68,7 +68,7 @@ export async function runTests(session: Session, files: string[], platform: Plat
   const report = await saveReport({ started, ms: Date.now() - started.getTime(), version: host.version, ran, skipped: [], cwd: root, root, options: [] }).then((p) => relative(root, p).replaceAll('\\', '/'), () => undefined);
   return {
     on: [...new Map(ons.map((o) => [JSON.stringify(o), o])).values()], places,
-    own: { count: { total: ready.length, passed: of('passed'), failed: of('failed'), notChecked: of('blocked'), ...(notRun && { notRun }) }, tests, report, reportNote: m.forUser[places.every((p) => p.scope === 'text') ? 'text' : 'names'] },
+    own: { count: { total: ready.length, passed: of('passed'), failed: of('failed'), notChecked: of('blocked'), ...(notRun && { notRun }) }, tests, ...(places.some((p) => p.scope === 'names') && { tellUser: m.tellNotes }), report, reportNote: m.forUser[places.every((p) => p.scope === 'text') ? 'text' : 'names'] },
     ...(seen.length && { app: { tests: seen } }),
   };
 }

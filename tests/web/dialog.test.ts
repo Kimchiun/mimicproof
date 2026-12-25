@@ -93,3 +93,10 @@ test('In code, the tap returns when the app asks, and the page answers again aft
   await app.dialog({ text: 'Delete Apple?', answer: 'accept' });
   await app.expect({ visible: { text: 'Deleted' } });
 });
+test('An alert that says only the words counts, although they went away as a line. One that says what was removed does not', async () => {
+  const page = (alert: string) => `<p id="s">Sign in first</p><button onclick="s.remove();alert('${alert}')">Pay</button>`, steps = '- tap: Pay\n- expect: { notVisible: Sign in first }\n- expect: { visible: Apple }';
+  const bug = await run(page('Sign in first.'), steps);
+  assert.equal(bug.status, 'failed', JSON.stringify(bug));
+  assert.match(bug.steps.at(-1)!.error!, /It came up in a dialog: "Sign in first\."/);
+  assert.equal((await run(page('Sign in first\\nwas removed'), steps)).status, 'passed');
+});

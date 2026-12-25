@@ -1,12 +1,12 @@
 import '../ko.ts';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { parse } from 'yaml';
 import { ai } from '../../src/ai/command.ts';
-import { allow, allowed, buildServer, forbid, grantsFile, personHere, within } from '../../src/ai/scope.ts';
+import { allow, allowed, buildServer, forbid, grantsFile, forPeople, personHere, startedByAi, within } from '../../src/ai/scope.ts';
 import { loadConfig, type Config } from '../../src/core/config.ts';
 import { locate } from '../../src/core/locate.ts';
 import type { UiNode } from '../../src/core/types.ts';
@@ -124,6 +124,24 @@ test('Only what is listed for the names scope goes out', () => {
   assert.deepEqual(out.items.slice(2, 4).map((i) => i.use ?? i.missing), ['withheld', '- tap: { text: Edit, row: Fruit }']);
 });
 
+test('An AI tool may read what it has started, also on a build server or in a terminal, and of anything unknown it may be the reader', () => {
+  const at = (stdin: boolean, stdout = stdin) => ({ stdin: { isTTY: stdin }, stdout: { isTTY: stdout } });
+  for (const name of ['AI_AGENT', 'CLAUDECODE', 'CURSOR_AGENT', 'GEMINI_CLI', 'CODEX_SANDBOX']) {
+    assert.deepEqual([startedByAi({ [name]: '1' }), startedByAi({ [name]: ' ' })], [true, false], name);
+    assert.equal(forPeople({ [name]: '1', CI: 'true' }, at(true)), false, name);
+  }
+  for (const name of ['CI', 'TF_BUILD', 'TEAMCITY_VERSION', 'CODEBUILD_BUILD_ID', 'JENKINS_URL']) assert.equal(forPeople({ [name]: 'True' }, at(false)), true, name);
+  // Other programs set these as well.
+  assert.equal(forPeople({ BUILD_ID: '7', BUILD_NUMBER: '7' }, at(false)), false);
+  assert.deepEqual([forPeople({}, at(true)), forPeople({}, at(true, false)), forPeople({}, at(false))], [true, false, false]);
+});
+
+test('An ID goes to an AI tool only if nothing else tells the element apart', () => {
+  const all = [item({ name: 'Pay', id: 'pay-kim', use: '- tap: Pay', by: 'text' }), item({ id: 'icon-1', use: '- tap: { id: icon-1 }', by: 'id' }), item({ id: 'icon-2', use: undefined, missing: 'unnamed' }), item({ kind: 'text', name: '$4.50', id: 'total', use: '- expect: { visible: $4.50 }', by: 'text' })];
+  assert.deepEqual(within(screen(all), 'names').items.map((i) => i.id), [undefined, 'icon-1', 'icon-2']);
+  assert.deepEqual(within(screen(all), 'text').items.map((i) => i.id), [undefined, 'icon-1', 'icon-2', 'total']);
+});
+
 test('A person is only there if both ends are a terminal, and CI counts unless it is off', () => {
   const io = (stdin?: boolean, stdout?: boolean) => personHere({ stdin: { isTTY: stdin }, stdout: { isTTY: stdout } });
   assert.deepEqual([io(true, true), io(true), io(undefined, true), io()], [true, false, false, false]);
@@ -153,9 +171,9 @@ test('A record that cannot be read allows nothing', async () => {
 });
 
 /** Runs "mimicproof ai shop" and answers with this. */
-const ask = async (config: Config, answer: string, o: { off?: boolean; person?: boolean } = {}) => {
+const ask = async (config: Config, answer: string, o: { off?: boolean; person?: boolean; byAi?: boolean; env?: string[] } = {}) => {
   const said: string[] = [], asked: string[] = [];
-  const code = await ai(config, 'shop', { platforms: ['web'], off: o.off }, { person: o.person ?? true, print: (t) => { said.push(t); }, ask: (q) => { asked.push(q); return Promise.resolve(answer); } });
+  const code = await ai(config, 'shop', { platforms: ['web'], off: o.off, env: o.env }, { person: o.person ?? true, byAi: o.byAi ?? false, print: (t) => { said.push(t); }, ask: (q) => { asked.push(q); return Promise.resolve(answer); } });
   return { code, said: said.join('\n'), asked: asked.length, scope: (await allowed(config, 'shop', URL_(config))).scope };
 };
 
@@ -164,13 +182,60 @@ test('Only a clear yes from a person turns it on', async () => {
   for (const no of ['', 'n', 'no', '아니요', 'yess', 'y']) assert.equal((await ask(config, no)).scope, 'off', no);
   const program = await ask(config, 'yes', { person: false });
   assert.deepEqual([program.code, program.asked, program.scope], [2, 0, 'off']);
+  // An AI tool that has opened the terminal could type the answer.
+  const opened = await ask(config, 'yes', { byAi: true });
+  assert.deepEqual([opened.code, opened.asked, opened.scope], [2, 0, 'off']);
+  assert.match(opened.said, /AI 도구가 연 터미널에서는 켤 수 없습니다[\s\S]*여세요\.[\s\S]*\n {2}cd ".+"\n {2}npx mimicproof ai shop$/);
+  assert.ok(opened.said.includes(`cd "${dirname(config.path)}"`));
+  assert.doesNotMatch(opened.said, /AI_AGENT|CLAUDECODE|CURSOR_AGENT|GEMINI_CLI|CODEX_SANDBOX/);
   const on = await ask(config, ' 켜기 ');
   assert.deepEqual([on.code, on.scope], [0, 'names']);
-  assert.match(on.said, /보여 주지 않는 것: 테스트에 쓰는 비밀번호[\s\S]*시험용 자료[\s\S]*회사에서[\s\S]*mimicproof test의 결과[\s\S]*끄는 방법: npx mimicproof ai shop --off/);
+  assert.match(on.said, /보여 주지 않는 것: 테스트에 쓰는 비밀번호[\s\S]*시험용 자료[\s\S]*회사에서[\s\S]*보고서 파일[\s\S]*끄는 방법: npx mimicproof ai shop --off/);
   assert.doesNotMatch(on.said, /u:pw|key=k/);
   const again = await ask(config, 'yes');
   assert.deepEqual([again.asked, again.scope], [0, 'names']);
-  assert.equal((await ask(config, '', { off: true })).scope, 'off');
+  // Turning it off is fine from anywhere.
+  assert.equal((await ask(config, '', { off: true, byAi: true })).scope, 'off');
+});
+
+test('The user chooses which environment variables an AI tool may type into any field', async () => {
+  const config = await configFile(), tests = join(dirname(config.path), 'tests'), kept = async () => (JSON.parse(await readFile(grantsFile(), 'utf8')) as { allowed: { env?: string[] }[] }).allowed[0]?.env, was = process.env.SHOP_EMAIL;
+  process.env.SHOP_EMAIL = 'kim-in-env@example.com';
+  await mkdir(join(tests, 'node_modules'), { recursive: true });
+  const typing = (app: string, ...names: string[]) => `app: ${app}\nsteps:\n  - open\n${names.map((n) => `  - type: { into: Field, env: ${n} }\n`).join('')}`;
+  try {
+    await writeFile(join(tests, 'login.yaml'), typing('shop', 'SHOP_EMAIL', 'SHOP_PASSWORD', 'GITHUB_USER'));
+    await writeFile(join(tests, 'other.yaml'), typing('desk', 'DESK_EMAIL'));
+    await writeFile(join(tests, 'broken.yaml'), 'app: shop\nsteps: [ {');
+    await writeFile(join(tests, 'node_modules', 'a.yaml'), typing('shop', 'FROM_A_PACKAGE'));
+    // The names in the tests are part of the same question. Secret ones need no permission, and those of other programs get none.
+    const on = await ask(config, '켜기');
+    assert.match(on.said, /아무 칸에나 입력할 수 있는 것: 이 앱의 테스트에 적힌 환경 변수 SHOP_EMAIL의 값/);
+    assert.doesNotMatch(on.said, /SHOP_PASSWORD|GITHUB_USER|DESK_EMAIL|FROM_A_PACKAGE|kim-in-env/);
+    assert.deepEqual([on.asked, await kept()], [1, ['SHOP_EMAIL']]);
+    // Another one is a question of its own, and only a clear yes counts.
+    const no = await ask(config, '', { env: ['SHOP_CITY'] });
+    assert.match(no.said, /SHOP_CITY의 값을 "shop"\(.+\)의 아무 칸에나[\s\S]*바뀐 것이 없습니다/);
+    assert.deepEqual(await kept(), ['SHOP_EMAIL']);
+    await ask(config, 'yes', { env: ['SHOP_CITY', 'SHOP_EMAIL'] });
+    assert.deepEqual(await kept(), ['SHOP_EMAIL', 'SHOP_CITY']);
+    // One that a test has got since then is named, but not added.
+    await writeFile(join(tests, 'pay.yaml'), typing('shop', 'SHOP_NAME'));
+    const later = await ask(config, 'yes');
+    assert.equal(later.asked, 0);
+    assert.match(later.said, /아무 칸에나 입력할 수 있는 환경 변수: SHOP_EMAIL, SHOP_CITY[\s\S]*npx mimicproof ai shop --env SHOP_NAME/);
+    assert.deepEqual(await kept(), ['SHOP_EMAIL', 'SHOP_CITY']);
+    // Nobody but the user can add one, and no secret can be added at all.
+    const program = await ask(config, 'yes', { env: ['SHOP_NAME'], person: false });
+    assert.deepEqual([program.code, program.asked], [2, 0]);
+    assert.match(program.said, /npx mimicproof ai shop --env SHOP_NAME$/);
+    for (const name of ['SHOP_PASSWORD', 'AWS_REGION', 'not a name']) await assert.rejects(ask(config, 'yes', { env: [name] }), (e: Error) => e.message.includes(name) && e.name === 'UsageError', name);
+    // Somebody may have changed the record by hand.
+    await writeFile(grantsFile(), (await readFile(grantsFile(), 'utf8')).replace('"SHOP_CITY"', '"SHOP_CITY", "AWS_REGION", "JWT_TOKEN", 7'));
+    assert.deepEqual((await allowed(config, 'shop', URL_(config))).grant?.env, ['SHOP_EMAIL', 'SHOP_CITY']);
+    await ask(config, '', { off: true });
+    assert.equal((await allowed(config, 'shop', URL_(config))).grant, undefined);
+  } finally { await rm(tests, { recursive: true, force: true }); if (was === undefined) delete process.env.SHOP_EMAIL; else process.env.SHOP_EMAIL = was; }
 });
 
 test('All text needs both settings and a second answer, and goes back to names without them', async () => {

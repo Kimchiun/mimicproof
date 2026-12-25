@@ -126,7 +126,12 @@ export function parseFlow(source: string, options: LoadOptions, trail: string[] 
         return make(titles.type(titleOf(s)), (a) => a.type(s, text, { secret }), { secret: secret ? text : undefined, typed: name === undefined ? { text } : { env: name } });
       }
       case 'expect': {
-        const m = map(v, ['visible', 'notVisible', 'text', 'value', 'enabled', 'checked', 'count'], 'expect');
+        const m = map(v, ['visible', 'notVisible', 'still', 'text', 'value', 'enabled', 'checked', 'count'], 'expect');
+        if (m.still) {
+          if (Object.keys(m).length > 1) fail(n, words.stillAlone);
+          const still = selector(m.still, 'still');
+          return make(titles.checkStill(titleOf(still)), (a) => a.expect({ still }));
+        }
         if (!m.visible === !m.notVisible) fail(n, words.visibleOrNot);
         if (m.notVisible && Object.keys(m).length > 1) fail(n, words.notVisibleAlone);
         const e: Expectation = {

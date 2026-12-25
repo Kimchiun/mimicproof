@@ -38,23 +38,37 @@ export function matches(node: UiNode, sel: Selector, toPress = false): boolean {
  * When not looking for something to tap, and no element has exactly this text, it also looks at the pieces between buttons, line breaks and blocks: the "Banana" in "Banana [Remove]", or a text right next to a heading.
  */
 export function locate(snap: Snapshot, sel: Selector, toPress = false): UiNode[] {
+  return named(locateAll(snap, sel, toPress), sel.name);
+}
+/** Also those that only show the name while another one is really called that. When something has to be gone, or must not be in a picture, that goes for all of them. */
+export function locateAll(snap: Snapshot, sel: Selector, toPress = false): UiNode[] {
   sound(sel);
   if (sel.row === undefined) return anywhere(snap, sel, toPress);
   const found = byRow(snap, sel, toPress);
   return 'hits' in found ? found.hits : [];
 }
+/** A screen reader may say "Remove Milk" where people see "Delete". Such a button is only meant by the name "Delete" if none is really called that. */
+export const named = (hits: UiNode[], name: string | undefined): UiNode[] => {
+  const exact = name === undefined ? [] : hits.filter((n) => says(n, 'name', name));
+  return exact.length ? exact : hits;
+};
 
 /** Looks only in the row that has the text of sel.row in it. */
 export function byRow(snap: Snapshot, { row, ...sel }: Selector, toPress = false): Found {
-  return pick(rowsOf(snap), matching(snap, sel, toPress), rowMarks(snap, row!));
+  return inThatRow(rowsOf(snap), matching(snap, sel, toPress), rowMarks(snap, row!));
 }
 /** All that match, on any row. The one in this row may be hidden while those in other rows are not. */
-export const matching = (snap: Snapshot, sel: Selector, toPress: boolean) => ({ hits: anywhere(snap, sel, toPress), hidden: innermost(snap, snap.nodes.filter((n) => !n.visible && matches(n, sel, toPress))) });
+export const matching = (snap: Snapshot, sel: Selector, toPress: boolean) => ({ hits: anywhere(snap, sel, toPress), hidden: innermost(snap, snap.nodes.filter((n) => !n.visible && matches(n, sel, toPress))), name: sel.name });
 /** Where the text that names a row is. */
 export const rowMarks = (snap: Snapshot, row: string): UiNode[] => innermost(snap, snap.nodes.filter((n) => n.visible && (says(n, 'text', row) || says(n, 'name', row) || piecesOf(n, row).length > 0)));
-export function pick(rows: Rows, { hits, hidden }: ReturnType<typeof matching>, marks: readonly UiNode[]): Found {
+function inThatRow(rows: Rows, { hits, hidden }: ReturnType<typeof matching>, marks: readonly UiNode[]): Found {
   const found = rows.find(hits, marks);
   return 'hits' in found && !found.hits.length ? rows.find(hidden, marks) : found;
+}
+/** What a step means that names this row. The row comes first: in this one there may be none that is really called that, although there is one in another row. */
+export function pick(rows: Rows, all: ReturnType<typeof matching>, marks: readonly UiNode[]): Found {
+  const found = inThatRow(rows, all, marks);
+  return 'hits' in found ? { ...found, hits: named(found.hits, all.name) } : found;
 }
 
 function anywhere(snap: Snapshot, sel: Selector, toPress: boolean): UiNode[] {

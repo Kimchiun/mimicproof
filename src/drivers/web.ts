@@ -121,7 +121,17 @@ export class WebDriver implements Driver {
       // On a busy computer, a browser that has just started may take seconds to draw its first picture. That time belongs to opening, not to the first step.
       if (started) await this.page.evaluate(() => new Promise<void>((r) => { requestAnimationFrame(() => r()); }));
       this.listen(this.page);
-      this.context.on('page', (p) => { if (p !== this.page) this.log.push({ at: Date.now(), source: 'app', level: 'info', message: say().driver.newWindow(bare(p.url())) }); });
+      const early: DeviceEvent[] = [], opened = (url: string) => { const e: DeviceEvent = { at: Date.now(), source: 'app', level: 'info', message: say().driver.newWindow(bare(url || 'about:blank')), window: 'open' }; this.log.push(e); return e; };
+      // Chrome tells of a new window at once, but not if a frame of another site has opened it. Playwright tells of every window, but only after its server has answered.
+      const chrome = await this.context.newCDPSession(this.page);
+      chrome.on('Page.windowOpen', ({ url }) => { early.push(opened(url)); });
+      await chrome.send('Page.enable');
+      this.context.on('page', (p) => {
+        if (p === this.page) return;
+        const e = early.shift() ?? opened(p.url());
+        // A link to a file may open a window that closes again as the download begins.
+        p.once('close', () => { e.window = 'closed'; });
+      });
     }
     this.pending.clear();
     this.sent.clear();
@@ -192,7 +202,7 @@ export class WebDriver implements Driver {
     if (spot && faint) {
       // This button only appears when the mouse is over it. Point at it first, like a person, and do not tap if it does not appear.
       await this.live.mouse.move(spot.x, spot.y);
-      if (!await this.agent('appears', node, APPEAR_MS)) { await this.agent('release'); return worded<Reception>({ kind: 'blocked', cause: 'transparent' }); }
+      if (!await this.agent('appears', node, APPEAR_MS)) { await this.agent('release'); return { ...worded<Reception>({ kind: 'blocked', cause: 'transparent' }), unseen: true } as Reception; }
       ({ at: spot, ...aimed } = await this.agent('aim', node, at, exact));
     }
     if (!spot) return worded<Reception>(aimed);
@@ -478,8 +488,8 @@ export class WebDriver implements Driver {
     page.on('dialog', (d) => {
       const words = d.message();
       if (d.type() === 'alert' || d.type() === 'beforeunload') {
-        // Whichever way it is answered, the same thing happens.
-        add('app', 'info', say().driver.dialog(d.type(), words), { dialog: words });
+        // Whichever way an alert is answered, the same thing happens. A test that goes to another page means to leave this one, also if something on it is not saved.
+        add('app', 'info', say().driver.dialog(d.type(), words), { dialog: words, ...(d.type() === 'beforeunload' && { usual: true, leaving: true }) });
         void d.accept().catch(() => undefined);
         return;
       }

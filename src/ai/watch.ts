@@ -1,3 +1,4 @@
+import { setTimeout } from 'node:timers/promises';
 import { UsageError } from '../core/errors.ts';
 import { FIELDS } from '../core/locate.ts';
 import { plain } from '../core/alike.ts';
@@ -34,8 +35,12 @@ export interface Watch {
   device(): string | undefined;
   /** The browser is not there any more. While a page asks something it answers nothing, so nobody could tell otherwise. */
   gone(): boolean;
+  /** The same, but asks the browser itself. On a busy computer, this program hears of the end of the browser only a moment later. A window of a page does not keep the browser from answering. */
+  answers(): Promise<boolean>;
 }
 
+/** How long to wait for the browser itself. */
+const ANSWER_MS = 3_000;
 const LOCAL = /^(?:localhost|127\.0\.0\.1|\[::1\])$/, host = (u: URL) => (LOCAL.test(u.hostname) ? 'localhost' : u.hostname);
 /** Whether a page belongs to the app at this address. An app may move people from http to https, but another host or port is another app, and the user was not asked about that one. */
 export function belongs(address: string, page: string): boolean {
@@ -63,6 +68,12 @@ export function watch(driver: Driver, address: string, isPassword: (label: strin
     origin: () => { const at = page(); return at !== undefined && URL.canParse(at) ? new URL(at).origin : undefined; },
     device: () => { if (!(driver instanceof WebDriver)) return driver.platform; const b = driver['browser']; return b && `${b.browserType().name()} ${b.version()}`; },
     gone: () => driver instanceof WebDriver && (!driver['browser']?.isConnected() || driver['page']?.isClosed() !== false),
+    answers: async () => {
+      if (!(driver instanceof WebDriver)) return true;
+      const asked = driver['context']?.cookies('http://localhost').then(() => true, () => false);
+      // One that hangs is still there.
+      return asked ? Promise.race([asked, setTimeout(ANSWER_MS, true, { ref: false })]) : false;
+    },
   };
   const followed = new WeakSet<object>();
   /** An app can go to another site and be back before the screen is read. */

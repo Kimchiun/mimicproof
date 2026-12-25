@@ -132,3 +132,10 @@ test('A field that the app takes and empties right after typing does not count a
   await short(app, 'num', 'abc');
   await short(app, 'num', 'a');
 });
+
+test('Does not say that something is in the way of a button that stays transparent', async () => {
+  const app = await web.show('<button style="opacity:0" onclick="S.tapped=1">저장</button><p>주문</p>');
+  await assert.rejects(app.tap({ text: '저장' }), (e: Error & { condition?: string }) => e.condition === 'visible' && /투명해서 보이지 않음/.test(e.message) && !/가로막/.test(e.message));
+  assert.equal(await web.inPage('S.tapped'), undefined);
+});
+

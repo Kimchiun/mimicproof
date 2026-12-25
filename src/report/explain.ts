@@ -3,7 +3,7 @@ import type { Rect, Role } from '../core/types.ts';
 import { CONFIG_FILE } from '../brand.ts';
 import { say } from '../i18n/index.ts';
 import type { EventEntry, StepEntry, TestEntry } from './data.ts';
-import { called, otherNumber, windowIn } from './screen.ts';
+import { called, otherNumber, sameButNumber, windowIn } from './screen.ts';
 import { written } from './window.ts';
 import { fact, join, outside, tell, Words } from './words.ts';
 
@@ -62,7 +62,7 @@ const yaml = (s: string) => (/^\p{L}[\p{L}\p{N} ]*$/u.test(s) && !/^(?:true|fals
 /** The name of an element can be a whole paragraph. */
 const NAME = 80;
 /** How many buttons of a window to name, and how many new texts to put into the headline. */
-const NAMES = 12, FEW = 3;
+const NAMES = 12, FEW = 3, /** A question may name several texts, so each is cut earlier than in the headline. */ SHORT = 40;
 
 /** Advice on what to write, in the words of a test file: { role: button }, "find it by id or role". It stays in the part for developers. */
 const WRITTEN = /\{ \w+:|\b(?:id|role)\b/;
@@ -98,6 +98,8 @@ function filled(text: string, message: (a: string, b: string) => string, hole = 
 const VALUE = '"(?:[^"\\\\]|\\\\.)*(?:"|…)|[^\\s"]+';
 const shown = (json: string): Words => { const r = say().report; if (json === say().nothing) return tell(r.nothingShown); try { const v = JSON.parse(json) as unknown; return v === '' ? tell(r.nothingShown) : outside(short(typeof v === 'string' ? `"${short(v, NAME)}"` : String(v))); } catch { return outside(short(json)); } };
 
+/** The text in a value. One that was cut off is no JSON any more. */
+const textIn = (json: string): string => { try { return String(JSON.parse(json)); } catch { return json.replace(/^"|…$/g, ''); } };
 const VERBS = ['tap', 'longPress', 'type', 'clear', 'choose', 'scrollTo', 'check'] as const;
 type Seen = { role: string; id?: string; name?: string; box: Rect };
 const element = (text: string): Seen | undefined => { const m = PARTS.exec(text.trim()); return m && ROLES.includes(m[1] as Role) ? { role: m[1]!, id: m[2], name: m[3], box: { x: +m[4]!, y: +m[5]!, width: +m[6]!, height: +m[7]! } } : undefined; };
@@ -127,7 +129,7 @@ const broken = (e: EventEntry): boolean => !!e.unanswered || (e.status ?? 0) >= 
 /** Saves or deletes something. */
 const saves = (e: EventEntry): boolean => /^(?:POST|PUT|PATCH|DELETE) /.test(e.message) && asked(e);
 /** Does nothing to the app. */
-const looks = (s: StepEntry): boolean => { const { step } = say(); return !!(filled(s.title, step.check) ?? filled(s.title, step.checkGone) ?? filled(s.title, step.scrollTo)); };
+const looks = (s: StepEntry): boolean => { const { step } = say(); return !!(filled(s.title, step.check) ?? filled(s.title, step.checkGone) ?? filled(s.title, step.checkStill) ?? filled(s.title, step.scrollTo)); };
 /** A save that failed on the server after the test did something. If a test that passed has it too, that test may just not have checked what was saved. */
 const lost = (e: EventEntry, t: TestEntry): boolean => saves(e) && broken(e) && (e.late || !e.away) && (t.code ? !!e.late && t.tapped !== undefined : t.steps.slice(0, e.step).some((s) => s.title !== say().step.open && !looks(s)));
 
@@ -154,8 +156,37 @@ function sentValues(t: TestEntry): StepEntry[] {
   return typed.some((s) => 'env' in s.typed! || s.typed!.text === hidden) ? typed : [];
 }
 
-export function explain(t: TestEntry): Told {
-  const r = say().report, place = placeOf(t), send = tell(r.send),
+/** The last thing that a test did, and what came up on the screen after it. place: where that step is written. key: the same for every test that did the same and saw the same. */
+export interface Led { key: string; place: Words; tapped: boolean }
+/** Nothing if one of them is not known, or if more came up than the engine tells. */
+export function ledTo(t: TestEntry): Led | undefined {
+  const { engine: m, step } = say(), last = t.stop?.why === 'app' && !t.code ? t.steps.slice(0, t.stopped! - 1).findLast((s) => !looks(s)) : undefined;
+  if (!last?.file || !last.line) return undefined;
+  const came = (t.stop!.detail ?? '').split('\n').map((l) => l.trim()).flatMap((l) => {
+    const list = (['flashed', 'appeared', 'counted'] as const).map((k) => filled(l, (all) => m[k](all, ''))?.[0]).find((s) => s !== undefined), gone = filled(l, m.tooLate) ?? filled(l, m.tooSoon);
+    return list !== undefined ? [untimed(list)] : gone ? [`"${gone[0]}"`] : [];
+  });
+  if (!came.length || !came.every((list) => list.endsWith('"'))) return undefined;
+  return { key: JSON.stringify([t.platform, t.app, last.file, last.line, last.title, came]), place: lineOf(last, t.file), tapped: !!filled(last.title, step.tap) };
+}
+/** For how long a message was there is never quite the same. Every other number may tell one problem from another, as in "3 tries left". */
+/** The texts in a list of the engine: "Saved", "Undo" */
+const quotes = (list: string | undefined): string[] => (list?.startsWith('"') ? untimed(list).slice(1, untimed(list).lastIndexOf('"')).split('", "') : []);
+const untimed = (s: string): string => s.replace(/" \(\d+\.\d\D{1,3}\)/g, '"').replace(/(\uFDD0)\d+\.\d(?=\uFDD1)/g, '$1');
+/**
+ * The same for all tests that failed for one reason, such as a password that has changed: they did the same in the same line of the same file, the same came up, and the same is missing. If anything else that the report tells is different, it may be another bug.
+ * Only the places of the steps may differ. All of them are told.
+ */
+export function reason(t: TestEntry): string | undefined {
+  const led = ledTo(t);
+  if (!led) return undefined;
+  const { headline, ask, answers } = explain(t, new Words(''));
+  return JSON.stringify([led.key, t.stop!.condition, t.error!.split('\n')[0], untimed(headline.text), untimed(ask.text), answers.map(([answer, what, write = []]) => [answer, what, ...write].map((w) => w.text)), t.dialog?.words, t.events.filter((e) => !e.usual).map((e) => `${e.source} ${e.message}`)]);
+}
+
+/** place: where the step is written, or all the places if several tests stopped for the same reason. */
+export function explain(t: TestEntry, place = placeOf(t)): Told {
+  const r = say().report, send = tell(r.send),
     told = (headline: Words, ask: Words, more: Partial<Told> = {}): Told => ({ headline: capital(headline), ask, facts: [], answers: [], boxes: [], commands: [], brief: tell(r.state[t.status]), ...more });
   const [first = '', ...rest] = (t.error ?? '').split('\n').filter((l) => l.trim()), start = opening(first);
   const env = missingEnv(t);
@@ -178,7 +209,7 @@ export function explain(t: TestEntry): Told {
     return told(headline, tell(r.addCheck, fact(t.file)), { brief: tell(r.brief.noCheck), facts: [...left, ...lines([...advice, ...t.flaws.slice(1)])] });
   }
   switch (t.stop.why) {
-    case 'app': return failure(t, t.stop.condition!, t.stop.detail ?? '');
+    case 'app': return failure(t, t.stop.condition!, t.stop.detail ?? '', place);
     case 'server': {
       return told(join([tell(r.serverDown, t.stop.status!), tell(r.noVerdict)], ' '), tell(r.askServer), { brief: tell(r.brief.server, t.stop.status!) });
     }
@@ -197,15 +228,15 @@ export function explain(t: TestEntry): Told {
   }
 }
 
-function failure(t: TestEntry, condition: Condition, detail: string): Told {
-  const { engine: m, condition: meaning, report: r } = say(), place = placeOf(t), error = t.error ?? '', app = blame(t), before = t.steps.slice(0, t.stopped! - 1);
+function failure(t: TestEntry, condition: Condition, detail: string, place: Words): Told {
+  const { engine: m, condition: meaning, report: r, step } = say(), error = t.error ?? '', app = blame(t), before = t.steps.slice(0, t.stopped! - 1);
   const send = tell(r.send), update = tell(r.update, place);
   // "Tap text="Pay": the element is not on the screen. ..." starts with what was done to which element.
   const what = error.slice(0, Math.max(0, error.indexOf(m.failure('', meaning[condition], '').trimEnd())));
   const verb = VERBS.find((v) => filled(what, m[v])), selector = verb && filled(what, m[verb])![0], field = selector && filled(selector, m.field)?.[0], wanted = selector ? parts(selector) : {};
 
   /* Sort the lines of the engine by what they say. */
-  let found: Seen | undefined, by: string | undefined, similar: Seen[] = [], matching: Seen[] = [], into: Seen[] | undefined, count = 0, news: string[] = [], idle: string | undefined, held: string | undefined, /** More came up than the engine tells. */ many = false;
+  let found: Seen | undefined, by: string | undefined, similar: Seen[] = [], matching: Seen[] = [], into: Seen[] | undefined, count = 0, news: string[] = [], idle: string | undefined, /** The last tap has opened a new window. This is what was tapped. */ opener: string | undefined, /** What came up and went away again. */ went: string | undefined, /** The same for what the test was looking for, and for how many seconds it was there. */ late: string | undefined, soon: string | undefined, held: string | undefined, /** Only a number has changed in what came up. */ counted = false, /** More came up than the engine tells. */ many = false;
   const facts: string[] = [], has = (words: string) => detail.split('\n').some((l) => l.trim() === words);
   for (const l of detail.split('\n').map((l) => l.trim())) {
     const one = l.startsWith('- ') ? element(l.slice(2)) : undefined, candidates = filled(l, (n) => m.candidates(n as never));
@@ -224,9 +255,13 @@ function failure(t: TestEntry, condition: Condition, detail: string): Told {
     else {
       facts.push(l);
       idle ??= filled(l, m.lastTapped)?.[0];
-      const list = filled(l, (all) => m.appeared(all, ''))?.[0];
+      opener ??= filled(l, m.newWindow)?.[0];
+      went ??= filled(l, (all) => m.flashed(all, ''))?.[0];
+      late ??= filled(l, m.tooLate)?.[1];
+      soon ??= filled(l, m.tooSoon)?.[1];
+      const list = filled(l, (all) => m.appeared(all, ''))?.[0], numbers = list === undefined && !news.length && !went ? filled(l, (all) => m.counted(all, ''))?.[0] : undefined, all = list ?? (numbers && untimed(numbers));
       // Every text is in quotes. After the last one it may say how many more there are.
-      if (list !== undefined) { many = !list.endsWith('"'); news = list.slice(1, list.lastIndexOf('"')).split('", "'); }
+      if (all !== undefined) { counted = list === undefined; many = !all.endsWith('"'); news = quotes(all); }
       held ??= filled(l, m.dropped)?.[0];
     }
   }
@@ -248,12 +283,22 @@ function failure(t: TestEntry, condition: Condition, detail: string): Told {
   /** Answers that all lead to a developer in the end. If there is an error to send already, there is no need to ask. */
   const sent = new Set([send.text, tell(r.againThenSend).text]);
   /** The test may have to change, but the error is still there after that. */
-  const alsoTell = ([answer, what, ...more]: Answer): Answer => [answer, what.text === update.text ? join([what, tell(r.alsoTell)], ' ') : what, ...more];
+  const alsoTell = ([answer, what, ...more]: Answer): Answer => [answer, what.text.startsWith(update.text) ? join([what, tell(r.alsoTell)], ' ') : what, ...more];
+  /** Takes a line of the engine out of the facts, because the headline says it. */
+  const drop = (is: (l: string) => unknown) => { const at = facts.findIndex((l) => is(l)); if (at >= 0) facts.splice(at, 1); };
+  const flashed = quotes(went), quoted = (all: string[]) => outside(all.map((n) => `"${n}"`).join(', ')), listed = (all: string[]) => outside(all.map((n) => `"${short(n, SHORT)}"`).join(', '));
+  /** The app may have said why, and what it said is gone by now. So that belongs into the headline, whatever else there is to say. */
+  let settled = went === undefined;
+  /** The tool cannot see into another window, so neither can the test. */
+  const elsewhere = opener === undefined ? undefined : tell(r.newWindow, line(opener));
+  if (elsewhere) drop((l) => filled(l, m.newWindow));
   /** about test: it is clear what to change in the test, so an error of the app is not the reason. */
   const sentence = (headline: Words, ask: Words, answers: Answer[] = [], more: { about?: 'app' | 'test'; brief?: Words; facts?: Words[]; timeout?: number } = {}): Told => {
-    const all: Words[] = [...turnedDown, ...more.facts ?? []], test = more.about === 'test', sure = !test && (app?.sure || (app?.late && answers.length > 0 && answers.every(([, what]) => sent.has(what.text))));
+    const all: Words[] = [...turnedDown, ...more.facts ?? []], test = more.about === 'test', flash = test || settled ? [] : [tell(r.cameAndWent, outside(went!))], sure = !test && (app?.sure || (app?.late && answers.length > 0 && answers.every(([, what]) => sent.has(what.text))));
+    if (flash.length) drop((l) => filled(l, (all) => m.flashed(all, '')));
     if (app?.usual) all.unshift(tell(r.alsoPassed));
     if (app && test) all.unshift(app.words);
+    if (elsewhere && test) all.unshift(elsewhere);
     if (seconds && Number(seconds)) all.push(spent && !filled(spent, (s) => m.spent(meaning[condition], s)) ? line(error.split('\n').at(-1)!) : tell(r.tried, seconds));
     if (matching.length) all.push(tell(r.matching, matching.map((s) => called(s.role, s.name)).join(', ')));
     if (similar.length > (nearby ? 1 : 0)) all.push(tell(r.alike, similar.map((s) => called(s.role, s.name)).join(', ')));
@@ -261,13 +306,35 @@ function failure(t: TestEntry, condition: Condition, detail: string): Told {
     // A place on a picture is only worth showing if it was still the same when the picture was taken.
     const boxes = condition === 'stable' ? [] : matching.length ? matching.map((s) => s.box) : found ? [found.box] : nearby ? [similar[0]!.box] : [];
     return {
-      headline: capital(app && !test ? join([headline, app.words], ' ') : headline), facts: all, ...(sure ? { ask: app?.read && answers.some(([, what]) => what.text === update.text) ? join([send, tell(r.onPurpose, place)], ' ') : send, answers: [] } : { ask, answers: app?.late && !test ? answers.map(alsoTell) : answers, timeout: more.timeout }), boxes, what: matching.length > 1 ? undefined : found || matching.length ? x : nearby ? near : undefined,
+      headline: capital(join([headline, ...flash, ...(elsewhere && !test ? [elsewhere] : []), ...(app && !test ? [app.words] : [])], ' ')), facts: all, ...(sure ? { ask: app?.read && answers.some(([, what]) => what.text.startsWith(update.text)) ? join([send, tell(r.onPurpose, place)], ' ') : send, answers: [] } : { ask, answers: app?.late && !test ? answers.map(alsoTell) : answers, timeout: more.timeout }), boxes, what: matching.length > 1 ? undefined : found || matching.length ? x : nearby ? near : undefined,
       brief: app && sure ? app.brief : more.brief ?? tell(r.brief[condition]), commands: [],
     };
+  };
+  /** With so much new text, the app has probably gone on to another screen. If that one has an error on it, the headline does not say so, and a test that is changed to what is there would hide the bug. */
+  const crowded = !counted && (many || news.length > FEW), updateValue = crowded ? tell(t.picture ? r.updateIfClean : r.updateIfCleanApp, place) : update;
+  /** The screen shows something else than the test expects, and the app has said something as well. "Which one is right today?" would be answered with what is there now, and a test that is changed to that would hide the bug. values: what the test expects and what is there, which are no news. now: how to name the one on the screen in the question. */
+  const alsoSaid = (headline: Words, values: string[] = [], now?: Words): Told | undefined => {
+    const other = (n: string) => !values.some((v) => sameButNumber(n, v)) && !values[1]?.includes(n), here = counted || crowded ? [] : news.filter(other), said = [...flashed.filter(other), ...here];
+    // With a lot of new text, what came up and went away again is still worth asking about.
+    if (!said.length) return undefined;
+    drop((l) => filled(l, (all) => m.flashed(all, '')));
+    if (here.length) drop((l) => filled(l, (all) => m.appeared(all, '')));
+    settled = true;
+    const came = went === undefined ? tell(r.cameUp, quoted(here)) : here.length ? tell(r.cameThenNow, outside(went), quoted(here)) : tell(r.cameAndWent, outside(went));
+    return sentence(join([headline, came], ' '), now ? tell(r.askBoth, listed(said), now) : tell(r.askThis, listed(said)), either(updateValue, send));
   };
   /** "Could not tap "Pay". It was disabled." For a check, one sentence is enough. */
   const because = (why: Words, check: Words): Words => (verb === 'check' || !verb ? check : join([tell(r.could[verb], x), capital(why)], ' '));
   const test = { about: 'test' } as const;
+  /** The app has answered to what the test sent, such as a password. The app may be right to turn that down. */
+  const aboutValues = (headline: Words): Told | undefined => {
+    const typed = sentValues(t), at = typed.map((s, i) => { const where = s.line && s.file === typed[i - 1]?.file ? tell(r.line, s.line) : lineOf(s, t.file); return 'env' in s.typed! ? tell(r.valueAt, where, fact(s.typed.env)) : where; });
+    if (!typed.length) return undefined;
+    // Whoever tries it by hand has to find the fields, so they are called what the app calls them.
+    const fields = [...new Set(typed.map((s) => s.into || filled(s.title, step.type)?.[0] || s.title))].map((name) => outside(`"${short(name, NAME)}"`)), all = fields.length > 1 ? tell(r.both, join(fields.slice(0, -1), ', '), fields.at(-1)!) : fields[0]!;
+    const file = fact(typed.at(-1)!.file ?? t.file), same = t.sameValues === 1 ? tell(r.sameValue, file) : tell(r.sameValues, file, t.sameValues);
+    return sentence(headline, join([...(t.sameValues ? [same] : []), tell(r.askValues, all)], ' '), either(tell(r.correctValues, join(at, ', ')), send));
+  };
   /** The similar element is what the report asks about. */
   let nearby = false;
   /** Something is in the way, or the app is busy. If it has buttons, waiting longer does not help. */
@@ -283,9 +350,17 @@ function failure(t: TestEntry, condition: Condition, detail: string): Told {
     // The config file already has it if the engine says why it did not close it.
     const listed = facts.some((l) => Object.values(m.notClosed).some((f) => filled(l, f)));
     const known = listed || t.app === undefined ? [] : ways.flatMap((w) => (w.popup ? [{ closes: w.closes, line: outside(`- { visible: ${yaml(w.popup.visible)}, tap: ${w.popup.tap.text === undefined ? written(w.popup.tap, yaml) : yaml(w.popup.tap.text)} }`) }] : [])), popups = known.some((w) => w.closes) ? known.filter((w) => w.closes) : known;
-    const inConfig = (when: string): Answer[] => (popups.length ? [answer(when, popups, ...(popups[0]!.closes ? [] : unlisted(popups)), tell(r.addPopup, fact(CONFIG_FILE), outside(t.app!)))] : []);
+    const inConfig = (when: string): Answer[] => (popups.length ? [answer(when, popups, ...(popups[0]!.closes ? [] : unlisted(popups)), tell(facts.some((l) => filled(l, m.popupNear)) ? r.fixPopup : r.addPopup, fact(CONFIG_FILE), outside(t.app!)))] : []);
     const yes: Answer[] = first.length ? [answer(r.yes, first, ...(closers.length && others.length ? [] : unlisted(steps)), tell(first.length > 1 ? r.closeOne : r.closeFirst, place)), ...(closers.length && others.length ? [answer(r.otherButton, others, ...unlisted(steps), tell(r.addOther, place))] : []), ...inConfig(r.sometimes)] : popups.length ? inConfig(r.yes) : [[tell(r.yes), update]];
     return sentence(headline, tell(r.askClose), [...yes, [tell(r.noOrUnsure), send]], { facts: [tell(r.hasButtons, names), ...pace] });
+  };
+
+  /** The button may only come up when the mouse is over its row. */
+  const hover = (headline: Words): Told | undefined => {
+    const at = facts.findIndex((l) => filled(l, m.overRow));
+    if (at < 0) return undefined;
+    const [row] = filled(facts.splice(at, 1)[0]!, m.overRow)!, bare = /^".*"$/s.test(row!) ? row! : JSON.stringify(row);
+    return sentence(headline, tell(r.askHover, x, outside(bare)), [[tell(r.yes), tell(r.hoverFirst, place), [outside(t.code ? `await app.tap({ text: ${bare} })` : `- tap: ${row}`)]], [tell(r.noOrUnsure), send]]);
   };
 
   if (has(m.unsupported.upload)) return sentence(because(line(m.unsupported.upload), line(facts[0]!)), tell(r.notYet, place), [], test);
@@ -302,12 +377,19 @@ function failure(t: TestEntry, condition: Condition, detail: string): Told {
   const way = facts.findIndex((l) => l === m.hiddenBox || filled(l, m.chooseInstead));
   // How to write it in the test file is in the part for developers.
   if (way >= 0) { const [l] = facts.splice(way, 1); return sentence(because(opening(l!).headline, opening(l!).headline), opening(l!).written ? join([update, tell(r.howTo)], ' ') : update, [], test); }
+  const twoSteps = (a: string, b: string) => m.buttonList(name ?? '', a, b), boxed = facts.findIndex((l) => filled(l, twoSteps));
+  if (boxed >= 0) {
+    const [tap, option] = filled(facts.splice(boxed, 1)[0]!, twoSteps)!, [, role, called] = /^\{ role: (\w+), name: ([\s\S]*) \}$/.exec(tap) ?? [], id = /^\{ id: ([\s\S]*) \}$/.exec(tap)?.[1], word = (s: string) => (s.startsWith('"') ? s : JSON.stringify(s));
+    const lines = t.code ? [`await app.tap(${called !== undefined ? `{ role: ${word(role!)}, name: ${word(called)} }` : id !== undefined ? `{ id: ${word(id)} }` : tap})`, `await app.tap({ text: ${word(option)} })`] : [`- tap: ${tap}`, `- tap: ${option}`];
+    return sentence(tell(r.noList, x), tell(r.askList, called === undefined ? x : outside(word(called))), [[tell(r.yes), tell(r.twoSteps, place), lines.map(outside)], [tell(r.noOrUnsure), send]]);
+  }
   // { text: Delete, row: Apple }: it is not in that row, or nobody can tell which row that is.
   const rowAt = facts.findIndex((l) => [m.rowHas, m.rowLonger, ...Object.values(m.rowLost)].some((f) => filled(l, f)));
   if (rowAt >= 0) {
     const said = facts[rowAt]!, row = outside(`"${short(wanted.row ?? '', NAME)}"`);
-    if (filled(said, m.rowHas) || filled(said, m.rowLost.apart)) return sentence(because(tell(r.notInRow, row), join([tell(r.missing, x), tell(r.notInRow, row)], ' ')), tell(r.askInRow, x), either(send, update));
+    if (filled(said, m.rowHas) || filled(said, m.rowLost.apart)) { const headline = because(tell(r.notInRow, row), join([tell(r.missing, x), tell(r.notInRow, row)], ' ')); return hover(headline) ?? sentence(headline, tell(r.askInRow, x), either(send, update)); }
     facts.splice(rowAt, 1);
+    if (filled(said, m.rowLost.bare)) return sentence(because(tell(r.rowBare, row), tell(r.rowBare, row)), tell(r.askOwnRow, x, row), either(send, update));
     if (filled(said, m.rowLost.missing)) return sentence(because(tell(r.noRow, row), tell(r.noRow, row)), tell(r.askRow, row), either(send, update));
     const { headline } = opening(said);
     return sentence(because(headline, headline), join([update, tell(r.howTo)], ' '), [], test);
@@ -321,7 +403,7 @@ function failure(t: TestEntry, condition: Condition, detail: string): Told {
   }
   switch (condition) {
     case 'exists': {
-      const { dialog } = t, missing = (...then: Words[]) => because(join([tell(r.was.exists), ...then], ' '), join([tell(r.missing, x), ...then], ' '));
+      const { dialog } = t, gone = late !== undefined ? [tell(r.wentAway, late)] : soon !== undefined ? [tell(r.goneSoon, soon)] : [], missing = (...then: Words[]) => because(join([tell(r.was.exists), ...then], ' '), join([tell(r.missing, x), ...then], ' '));
       // An alert is not in the picture.
       if (dialog) { similar = []; const at = facts.findIndex((l) => filled(l, m.lastTapped)); if (at >= 0) facts.splice(at, 1); }
       if (dialog) return sentence(missing(tell(r.alerted, short(dialog.words, NAME))), tell(r.askMessage, short(dialog.words, NAME)), either(update, send), { facts: [tell(r.notInPicture)] });
@@ -332,13 +414,42 @@ function failure(t: TestEntry, condition: Condition, detail: string): Told {
       if (t.typedHere) {
         similar = [];
         const { step, env } = t.typedHere;
-        return sentence(missing(env === undefined ? tell(r.typedIn, step) : tell(r.typedEnvIn, fact(env), step)), tell(r.askKept), either(tell(r.compare, place), send));
+        drop((l) => filled(l, m.tooLate) ?? filled(l, m.tooSoon));
+        return sentence(missing(env === undefined ? tell(r.typedIn, step) : tell(r.typedEnvIn, fact(env), step), ...gone), tell(r.askKept), either(tell(r.compare, place), send));
       }
       const other = wanted.text === undefined ? undefined : otherNumber(t.screen, wanted.text);
       if (other !== undefined && Object.keys(wanted).length === 1) {
         similar = [];
         const now = outside(`"${short(other, NAME)}"`);
-        return sentence(missing(tell(r.showsInstead, now)), tell(r.askRight), [[x, send], [now, update], [tell(r.notSure), send]]);
+        drop((l) => filled(l, m.tooLate) ?? filled(l, m.tooSoon));
+        const headline = missing(...gone, tell(r.showsInstead, now));
+        return alsoSaid(headline, [wanted.text!, other], now) ?? sentence(headline, tell(r.askRight), [[x, send], [now, updateValue], [tell(r.notSure), send]]);
+      }
+      if (gone.length) {
+        drop((l) => filled(l, m.tooLate) ?? filled(l, m.tooSoon));
+        similar = [];
+        // The app may also have taken it back, such as a new row that could not be saved. A test that looks earlier would hide that, so ask first.
+        const now = counted || many || news.length > FEW ? [] : news, then = [...flashed, ...now], last = before.at(-1);
+        drop((l) => filled(l, (all) => m.flashed(all, '')));
+        if (now.length) drop((l) => filled(l, (all) => m.appeared(all, '')));
+        settled = true;
+        const headline = missing(...gone, ...(went === undefined ? [] : [tell(r.thenWent, outside(went))]), ...(now.length ? [tell(r.nowThere, quoted(now))] : []));
+        // Right after the tap, there is no better place for the step. Something typed in between is not a tap.
+        return sentence(headline, then.length ? tell(r.askNews, listed(then)) : tell(r.askGoes, x), either(late === undefined || (last && !last.typed && !looks(last)) ? tell(r.readable) : tell(r.moveUp, place), send));
+      }
+      if (went !== undefined && news.length <= FEW && !many) {
+        drop((l) => filled(l, (all) => m.flashed(all, '')));
+        drop((l) => filled(l, (all) => m.appeared(all, '')));
+        similar = [];
+        settled = true;
+        // Whatever is on the screen now may only be what the message has left behind. So do not ask whether that is right.
+        const headline = missing(news.length ? tell(r.cameThenNow, outside(went), quoted(news)) : tell(r.cameAndWent, outside(went)));
+        return (news.length > 1 ? undefined : aboutValues(headline)) ?? sentence(headline, tell(r.askOnly, listed([...flashed, ...news]), x), either(join([update, tell(r.rightAfter)], ' '), send));
+      }
+      // Someone who taps the link by hand sees that window open. That it opens is right, also if the first screen should have said "Order placed" and has not. So ask where this should be.
+      if (elsewhere && (counted || !(news.length || many))) {
+        similar = [];
+        return sentence(missing(), tell(r.askNewWindow, x), either(tell(r.skipWindow, place), send));
       }
       if (idle !== undefined) {
         const tapped = line(idle);
@@ -350,20 +461,17 @@ function failure(t: TestEntry, condition: Condition, detail: string): Told {
         nearby = true;
         const ask = tell(verb === 'check' ? r.askInstead : r.askSame, near, x);
         // An error that came after the last action is told first. The question names the similar element.
-        return app?.late ? sentence(missing(), ask, either(update, send)) : sentence(because(tell(r.instead, near), tell(r.missingBut, x, near)), ask, either(update, send), test);
+        return app?.late ? sentence(missing(), ask, either(update, send)) : sentence(because(tell(r.instead, near), tell(r.missingBut, x, near)), ask, either(update, send), settled ? test : {});
       }
       if (has(m.noButtons) || has(m.noFields)) return sentence(because(tell(r.was.exists), tell(r.missing, x)), tell(r.askData), [[tell(r.yes), send], [tell(r.no), tell(r.addData)], [tell(r.notSure), tell(r.askAround)]]);
       if (news.length && news.length <= FEW && !many) {
         // Something like "Wrong email or password" came up in place of the next screen.
-        const [came = ''] = news, now = tell(r.cameUp, outside(news.map((n) => `"${n}"`).join(', ')));
-        facts.splice(facts.findIndex((l) => filled(l, (list) => m.appeared(list, ''))), 1);
+        const [came = ''] = news, now = tell(r.cameUp, quoted(news));
+        drop((l) => filled(l, (all) => m[counted ? 'counted' : 'appeared'](all, '')));
         // Several may be the right screen without the one thing that is missing. So do not ask whether they belong there.
         if (news.length > 1) return sentence(missing(now), tell(r.askOtherName, x), either(update, tell(r.ifNeeded)));
         if (before.some((s) => s.typed && 'text' in s.typed && s.typed.text === came)) return sentence(missing(tell(r.cameTyped, outside(`"${came}"`))), tell(r.askByHand), either(tell(r.compare, place), send));
-        const typed = sentValues(t), at = typed.map((s) => { const where = lineOf(s, t.file); return 'env' in s.typed! ? tell(r.valueAt, where, fact(s.typed.env)) : where; });
-        if (!typed.length) return sentence(missing(now), tell(r.askNews, outside(`"${came}"`)), either(update, send));
-        const file = fact(typed.at(-1)!.file ?? t.file), same = t.sameValues === 1 ? tell(r.sameValue, file) : tell(r.sameValues, file, t.sameValues);
-        return sentence(missing(now), join([...(t.sameValues ? [same] : []), tell(r.askValues)], ' '), either(send, tell(r.correctValues, join(at, ', '))));
+        return aboutValues(missing(now)) ?? sentence(missing(now), tell(r.askNews, outside(`"${came}"`)), either(update, send));
       }
       return sentence(because(tell(r.was.exists), tell(r.missing, x)), tell(r.askOtherName, x), either(update, tell(r.ifNeeded)));
     }
@@ -384,7 +492,10 @@ function failure(t: TestEntry, condition: Condition, detail: string): Told {
     }
     case 'offered': return sentence(inList < 0 ? tell(r.was.offered) : because(opening(facts.splice(inList, 1)[0]!).headline, tell(r.was.offered)), tell(noGroup >= 0 ? r.askGroup : r.askOption), either(update, send));
     case 'enabled': if (inList >= 0) return sentence(because(opening(facts.splice(inList, 1)[0]!).headline, tell(r.was.enabled)), tell(r.askOptionOff), either(tell(r.fillIn), send)); return sentence(because(tell(r.was.enabled), tell(r.was.enabled)), tell(r.askWhyOff), either(tell(r.fillIn), send));
-    case 'receives-touch': return waiting(because(cover ? tell(r.inTheWay, cover) : tell(r.was[condition]), tell(r.was[condition])), by);
+    case 'receives-touch':
+      // Nothing is on top of an element here. The keyboard has taken the Back key.
+      if (has(m.keyboard.keeps)) { drop((l) => l === m.keyboard.keeps); return sentence(opening(m.keyboard.keeps).headline, tell(r.askGoBack), either(tell(r.tapBack, place), send), { brief: tell(r.brief.keyboard) }); }
+      return waiting(because(cover ? tell(r.inTheWay, cover) : tell(r.was[condition]), tell(r.was[condition])), by);
     case 'finished': return waiting(because(tell(r.was.finished), tell(r.was.finished)));
     case 'responding': return sentence(because(tell(r.frozen), tell(r.frozen)), tell(r.askFreeze), either(send, tell(r.againThenSend)));
     case 'typed': return sentence(because(...((none) => [none, none] as const)(tell(held === '""' || held === say().nothing ? r.typedNothing : r.was.typed))), tell(r.askAccept), either(send, tell(r.writeAccepted, place)));
@@ -393,24 +504,29 @@ function failure(t: TestEntry, condition: Condition, detail: string): Told {
       const list = found && t.screen?.options.find((o) => o.text === found!.name)?.list;
       if (list !== undefined) { found = undefined; return sentence(join([tell(r.missing, x), tell(r.onlyOption, list)], ' '), tell(r.askWhole, x), either(send, update), { brief: tell(r.brief.exists) }); }
       if (!found) return sentence(facts.length ? opening(facts.shift()!).headline : tell(r.was.visible), tell(r.askScreenRight), either(tell(r.writeShown, place), send));
-      return sentence(because(tell(r.was.visible), tell(r.unseen, x)), tell(r.askByHand), either(tell(r.compare, place), send));
+      return hover(because(tell(r.was.visible), tell(r.unseen, x))) ?? sentence(because(tell(r.was.visible), tell(r.unseen, x)), tell(r.askByHand), either(tell(r.compare, place), send));
     }
     case 'matches': {
-      const [head = '', ...more] = facts, told = filled(head, m.inDialog);
+      const [head = '', ...more] = facts, told = filled(head, m.inDialog), toast = filled(head, m.inToast), first = toast && filled(more[0] ?? '', m.toastEither);
+      if (toast && first) { facts.splice(0, 2); return sentence(tell(r.inToast, x), tell(r.askMessage, short(toast[0], NAME)), [[tell(r.yes), tell(r.toastFirst), [outside(t.code ? `await app.expect({ visible: { text: ${JSON.stringify(toast[0])} } })` : first[0])]], [tell(r.noOrUnsure), send]], { facts: [tell(r.toastNotInPicture)] }); }
       if (told) { facts.splice(0, 1); return sentence(tell(r.inDialog, x), tell(r.askMessage, short(told[0], NAME)), either(update, send), { facts: [tell(r.notInPicture)] }); }
+      const own = [wanted.text ?? wanted.name ?? ''];
       for (const label of [m.text, m.value, m.enabled, m.checked]) {
         const values = filled(head, (a, b) => m.differs(label, a, b), VALUE);
         if (!values) continue;
         const [want, got] = values;
         facts.splice(0, 1);
-        if (label === m.enabled || label === m.checked) return sentence(tell(r.turned[label === m.enabled ? (want === 'true' ? 'enabled' : 'disabled') : want === 'true' ? 'checked' : 'unchecked'], x), tell(r.askScreenRight), either(update, send));
+        if (facts.includes(m.turnedBack)) { facts.splice(facts.indexOf(m.turnedBack), 1); return sentence(tell(r.wentBack, x), tell(r.askBack), [[tell(r.yes), tell(r.checkOther, place)], [tell(r.noOrUnsure), send]]); }
+        if (label === m.enabled || label === m.checked) { const headline = tell(r.turned[label === m.enabled ? (want === 'true' ? 'enabled' : 'disabled') : want === 'true' ? 'checked' : 'unchecked'], x); return alsoSaid(headline, own) ?? sentence(headline, tell(r.askScreenRight), either(updateValue, send)); }
         // An empty field on a screen that is fine is not "nothing".
         const empty = (json: string) => shown(json).text === tell(r.nothingShown).text, field = label === m.value, a = shown(want), b = shown(got);
         const headline = empty(got) ? tell(field ? r.fieldEmpty : r.textEmpty, x, a) : empty(want) ? tell(field ? r.fieldFilled : r.textFilled, x, b) : field ? tell(r.fieldDiffers, x, a, b) : tell(r.differs, a, b);
-        return sentence(headline, tell(r.askRight), [[empty(want) ? tell(r.empty) : a, send], [empty(got) ? tell(r.empty) : b, update], [tell(r.notSure), send]]);
+        return alsoSaid(headline, [want, got].map(textIn), empty(got) ? undefined : b) ?? sentence(headline, tell(r.askRight), [[empty(want) ? tell(r.empty) : a, send], [empty(got) ? tell(r.empty) : b, updateValue], [tell(r.notSure), send]]);
       }
       const one = filled(head, (_, b) => m.count(1, b as never), '\\d+'), number: [string, string] | undefined = one ? ['1', one[1]] : filled(head, (a, b) => m.count(a as never, b as never), '\\d+');
-      if (number) { facts.splice(0, 1); return sentence(tell(r.count, x, number[0], number[1]), tell(r.askRight), [[outside(number[0]), send], [outside(number[1]), update], [tell(r.notSure), send]]); }
+      if (number) { facts.splice(0, 1); const headline = tell(r.count, x, number[0], number[1]); return alsoSaid(headline, own) ?? sentence(headline, tell(r.askRight), [[outside(number[0]), send], [outside(number[1]), updateValue], [tell(r.notSure), send]]); }
+      const never = filled(head, m.notBefore);
+      if (never) { facts.splice(0, 1); return sentence(tell(r.notBefore, x, outside(`"${short(never[1], NAME)}"`)), tell(r.notStill, place), [], test); }
       const wrong = filled(head, m.unexpected);
       if (wrong) { found = element(wrong[0]); facts.splice(0, 1); return sentence(tell(r.unexpected, x), tell(r.askGone, x), either(send, update)); }
       facts.splice(0, facts.length, ...more);

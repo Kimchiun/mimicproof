@@ -36,25 +36,25 @@ const paint = (raw: string, ...strong: string[]) => strong.reduce((t, w) => t.re
 const PASS = paint(String.raw`$ node src/cli.ts test examples/flows/order.yaml --platform web
 
 [web] A customer can order a banana
-  PASS  Open the app (1067ms)
-  PASS  Type into Email ← test@example.com (248ms)
-  PASS  Type into Password ← (hidden value) (142ms)
-  PASS  Tap Log in (98ms)
-  PASS  Check Products: visible (11ms)
-  PASS  Tap Banana (209ms)
-  PASS  Check price: text "$4.50" (4ms)
-  PASS  Tap Order (28ms)
-  PASS  Type into Recipient ← Alex Kim (25ms)
-  PASS  Type into Address ← 1 Main Street (27ms)
+  PASS  Open the app (772ms)
+  PASS  Type into Email ← test@example.com (115ms)
+  PASS  Type into Password ← (hidden value) (118ms)
+  PASS  Tap Log in (50ms)
+  PASS  Check Products: visible (8ms)
+  PASS  Tap Banana (85ms)
+  PASS  Check price: text "$4.50" (2ms)
+  PASS  Tap Order (17ms)
+  PASS  Type into Recipient ← Alex Kim (21ms)
+  PASS  Type into Address ← 1 Main Street (20ms)
   PASS  Tap Leave at the door (21ms)
-  PASS  Check checkbox Leave at the door: checked (4ms)
-  PASS  Tap Pay (32ms)
-  PASS  Check Your order is complete: visible (4ms)
+  PASS  Check checkbox Leave at the door: checked (495ms)
+  PASS  Tap Pay (33ms)
+  PASS  Check Your order is complete: visible (2ms)
 
 1 test: 1 passed, 0 failed
-Report: mimicproof-report\1225-0436.html`);
+Report: mimicproof-report\1225-1654.html`);
 // The two failures start at the step that failed. The README says so.
-const FAIL = paint(String.raw`  FAIL  Tap Pay (10013ms)
+const FAIL = paint(String.raw`  FAIL  Tap Pay (10016ms)
 
     Tap text="Pay": the element is not on the screen. Looking for: text="Pay"
       Similar elements:
@@ -65,8 +65,8 @@ const FAIL = paint(String.raw`  FAIL  Tap Pay (10013ms)
   Screenshot: .mimicproof\A-customer-can-order-a-banana-web.png
 
 1 test: 0 passed, 1 failed
-Report: mimicproof-report\1225-0437.html`, 'the element is not on the screen.', 'name="Pay later"');
-const VEIL = paint(String.raw`  FAIL  Type into Recipient (10016ms)
+Report: mimicproof-report\1225-1654-2.html`, 'the element is not on the screen.', 'name="Pay later"');
+const VEIL = paint(String.raw`  FAIL  Type into Recipient (10008ms)
 
     Type into field "Recipient": another element is in the way. textbox id="recipient" name="Recipient" (420,83 440x44)
       In the way: "Loading" <div id="veil">
@@ -76,7 +76,7 @@ const VEIL = paint(String.raw`  FAIL  Type into Recipient (10016ms)
   Screenshot: .mimicproof\A-customer-can-order-a-banana-web.png
 
 1 test: 0 passed, 1 failed
-Report: mimicproof-report\1225-0437-2.html`, 'another element is in the way.', '"Loading"');
+Report: mimicproof-report\1225-1654-3.html`, 'another element is in the way.', '"Loading"');
 const term = (title: string, color: string, text: string) => `<section><header><em style="background:${color}"></em>${title}</header><pre>${text}</pre></section>`;
 const runs = `<style>${FACES}*{box-sizing:border-box;margin:0}html{background:transparent}body{width:1280px;font-family:P;display:flex;gap:20px;align-items:stretch}div{flex:1;display:flex;flex-direction:column;gap:20px}section{flex:1;background:#0f1d28;border-radius:14px;overflow:hidden;color:${W};border:1px solid #294152}body>section{flex:0 0 600px}div section{flex:1 0 auto}header{display:flex;align-items:center;gap:10px;padding:14px 20px;font-size:17px;font-weight:700;border-bottom:1px solid #20364a}em{width:12px;height:12px;border-radius:50%}pre{font:500 14.5px/1.72 J,P;padding:16px 20px 20px;white-space:pre-wrap}i{font-style:normal;font-weight:700}u,s{text-decoration:none;color:${D}}b{color:#ffd48a;font-weight:700}</style>${term('The app works', G, PASS)}<div>${term('The Pay button turned into "Pay later"', R, FAIL)}${term('The loading screen never goes away', R, VEIL)}</div>`;
 

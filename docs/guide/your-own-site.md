@@ -70,7 +70,7 @@ The second line checks that the box really shows "Express" now. Some apps put an
 
 - **If the list does not have the option**, the test fails and shows what is in the list. If the option is there but cannot be chosen now, such as a size that is sold out, it says so.
 - **If the list has headings, and the option is under more than one of them**, add the heading: `choose: { from: Category, under: Drinks, option: Other }`.
-- **Some apps draw the list themselves.** Then tap the box, and tap the option in the next step. If the app marks its box as a list, the result shows both lines. If it does not, the result only says that the box `was not on the screen`, although you can see it. This is what the two steps look like:
+- **Some apps draw the list themselves.** Then tap the box, and tap the option in the next step. If you write `choose` there, the test fails and the report shows both lines. It finds the box by the words on it, such as "Choose a size". If you wrote other words, it only says that the box `was not on the screen`. This is what the two steps look like:
 
   ```yaml
     - tap: Choose a size
@@ -113,9 +113,10 @@ This works in tables, in lists and for cards next to each other. `look` shows su
 - **Use a text that only this row has**, such as the number of the order. If two rows have "Apple" in them, the test fails and says so.
 - **Write the whole text**, as everywhere else. If the row says "Apple $3.00" in one piece, `row: Apple` fails, and the result shows you the longer text.
 - **If the row does not have what you look for, the test fails.** It does not take the button of another row.
+- **If the button only comes up when the mouse is over the row**, the test cannot find it at first, and the report asks you about that. Tap a text in the row before it, one that is not a link: `tap: Bread`, and then `tap: { text: Delete, row: Bread }`.
 - **If the row has a smaller list in it, use a text next to the button.** An order may list its items and have one Delete button for all of them. On some pages, `row: Apple` then fails. On others, it taps that button, and the whole order is deleted. Write `row: "Order #1002"` instead.
 - **Some product cards have the name in a small list, too**, such as "Apple" and "Large" below each other. `row: Apple` can fail there. If the card has a title, use that after `row:`. If it has none, the button needs [an ID](#when-row-does-not-work).
-- **With `notVisible`, also check what the row should say now.** `expect: { notVisible: { text: Waiting, row: Apple } }` also passes if the whole row is gone. If you mistyped "Apple", it passes too, but with a note. Put `expect: { visible: { text: Done, row: Apple } }` before it. If the row has no new text to check, use `expect: { visible: Apple }`.
+- **With `notVisible`, also check what the row should say now.** `expect: { notVisible: { text: Waiting, row: Apple } }` also passes if the whole row is gone. You only get [a note](when-a-test-fails.md#a-pass-can-have-notes-too) if "Waiting" was never in that row in this run, for example because you mistyped "Apple". Put `expect: { visible: { text: Done, row: Apple } }` before it. If the row has no new text to check, use `expect: { visible: Apple }`.
 - **If the row itself should be gone**, write `expect: { notVisible: Apple }`, and check something that should still be there, such as `expect: { visible: Banana }`.
 - You cannot say "the second View" yet.
 
@@ -142,7 +143,7 @@ This passes whatever the number is, so it does not tell you that the number is r
 
 ## If an AI tool writes your tests
 
-An AI tool can write a test with you, step by step in the open app, or use `look` in a terminal. It sees nothing of your app that way until you allow it. The output of `test` and the reports have no such limit yet. [Writing tests with an AI tool](ai-tool.md) shows how to connect it, what it sees, and how to check the test it wrote.
+An AI tool can write a test with you, step by step in the open app, or use `look` in a terminal. It sees nothing of your app that way until you allow it. The reports are not part of this limit. [Writing tests with an AI tool](ai-tool.md) shows how to connect it, what it sees, and how to check the test it wrote.
 
 ## Questions and messages in a window
 
@@ -203,7 +204,8 @@ If a window that you have listed still holds up a test, the result says why:
 
 | The result says | What to do |
 |---|---|
-| Nothing about `popups` | The text is not the same as in the window. Look for a missing word or a capital letter |
+| `a window is written as "Special offer", but the one in the way says "Special offer: 20% off"` | If it is the same window, write it the way it is shown. If it is an error, do not list it: the app has a problem. The report has the corrected line, under **It only comes up sometimes** |
+| `The window in the way is not under popups` | This is another window than the ones you have listed. The same part of the report has the line to add |
 | `no button in that window shows the text "Close"` | The button is only an × or a picture. Replace `tap: Close` with what stands after `Write there:` |
 | `there is no "Close" in that window` | The button has another name. In the report, the step under **Yes** has what to write after `tap:` |
 | `"Close" is in that window more than once` | Name the button by its ID: `tap: { id: offer-close }`. A developer can tell you the ID |
@@ -226,9 +228,10 @@ MimicProof cannot read a code from a text message, an email or an app, and it do
 ## Checks that prove something
 
 - **After a tap, check words that only appear when it worked**, such as "Your order is complete". A title like "Payment result" also shows up when the payment fails.
-- **Do not rely on `notVisible` for errors.** You have to guess the exact words. If you wrote `notVisible: Could not save` and the app says "Save failed", the test passes. It also passes if the right words come up but go away by themselves before the time limit, and there is no note about that yet. So check the message for success as well. Some apps say "Done" and show an error at the same time. Then only [opening the page again](#did-it-really-save) shows whether it worked.
+- **Do not rely on `notVisible` for errors.** You have to guess the exact words. If you wrote `notVisible: Could not save` and the app says "Save failed", the test passes. It also passes if the right words come up but go away by themselves before the time limit, and there is no note about that yet. So check the message for success as well. If that check fails, the report shows the error, even if it has gone away. Some apps say "Done" and show an error at the same time. Then only [opening the page again](#did-it-really-save) shows whether it worked.
 - **Check the message for success first, and `notVisible` after it.** Many messages go away after a few seconds, and `notVisible` keeps watching until the time limit. If it comes first, "Saved" may be gone before the test looks for it. The test then fails, although the app is fine.
 - **To check that something is gone, also check something that should still be there.** An empty page has no error message on it either.
+- **If a tap should change nothing, use [`still`](#when-nothing-should-change).**
 - **The grey hint inside an empty field does not count as visible.** `visible: Search products` fails if those words are only a hint. To check what a field holds, use `value`, as in the next example.
 
 ### Did it really save?
@@ -288,8 +291,6 @@ steps:
   ```
 
   `notVisible` keeps watching until the time limit, so the app has time to save, even if you do not know the exact words of the error. This takes 10 seconds each time, unless you changed the limit. An app that needs longer than the limit to save still fails.
-
-  The test then passes with a note that everything after the tap was already true. You can ignore that note here, because the check after `open` is the proof.
 - **If the test stops halfway, the setting may stay on.** The next run then fails at `checked: true`, although the app is fine. After a failed run, look at the setting and turn it off by hand.
 - If the test does not find the checkbox and lists a `switch` with that name under `Similar elements`, write `role: switch` instead.
 
@@ -313,6 +314,45 @@ steps:
 "Banana" was in the cart before the test. Checking it shows that the rest of the list is still there. If every row has the same Remove button, write `tap: { text: Remove, row: Umbrella }`.
 
 **If you remove something on another page and then go back to the list, write it exactly as the list shows it:** `notVisible: Apple $3.00`, not `notVisible: Apple`. With only the name, the test can pass even if the row "Apple $3.00" is still in the list, sometimes without a note.
+
+### When the app changes it back
+
+Some apps show a checkbox as ticked at once, and take that back when the server turns it down. Others empty a field that should have kept its text. If you check `checked` or `value` right after the tap or the typing, MimicProof looks once more before the step passes:
+
+- **It watches for half a second after the tap or the typing.** If the app has sent something to the server, it also waits for the answer, at most until the time limit, or until the app says something new, such as "Saved". A message like that may be gone soon, and the next step may need it. If there is still no answer by then, the test passes with [a note](when-a-test-fails.md#a-pass-can-have-notes-too) that ends with `What the answer changes was not seen`.
+- **If the app has changed it back by then, the test fails**, and the report says so.
+- **If other text on the screen is gone as well, the test passes with a note.** The app may have moved on, for example to the next question of a quiz, where nothing is chosen yet. Then check the text of the new screen instead, and the note is gone. If a new message says that the app could not save, the test still fails. MimicProof knows such messages in English and Korean.
+- **If the app changes it back later than that, and not because of an answer from the server, the test passes.** To be sure that a setting was kept, [open the page again](#did-it-really-save) and check it there.
+
+**Some apps do this on purpose.** A task that repeats is ticked, moves to its next date, and is not ticked any more. A field for product codes sends each code by itself, and is empty again. Leave out the check of the box or the field there, and check what stays:
+
+```yaml
+  - tap: Water the plants
+  - expect: { visible: "Next: Friday" }
+```
+
+A field that is emptied when you tap Send is no problem. The check before that tap has passed by then.
+
+### When nothing should change
+
+Sometimes the right answer of the app is to do nothing, for example when someone adds an empty entry to a to-do list. A `visible` check does not prove much here, because the text was there before the tap as well. The test then passes with a note. Write `still` instead:
+
+```yaml
+name: An empty entry is not added to the list
+app: my-site
+steps:
+  - open: { reset: true }
+  - tap: Add
+  - expect: { still: 1 item left }
+```
+
+This passes if "1 item left" was on the screen right before the tap, and is still there one second after the last answer of the server has come. If the app adds the empty entry, the test fails, and the report says `"1 item left" was not on the screen. The screen shows "2 items left".`
+
+- **Choose a text that would change if something went wrong**, such as a number. The title "My list" stays the same whether the entry was added or not.
+- **It also passes if the button does nothing at all.** The report reminds you of that at this step. So do not use it after saving or deleting, and have another test that adds a real entry.
+- **Write it after the tap that should change nothing.** It compares the screen with the one right before the last action. If there was none since the app was opened, the test stops.
+- It takes the same words as `visible`, such as `still: { text: Waiting, row: Apple }`. Put other checks in steps of their own. Several checks after one tap are fine.
+- **After `answer: dismiss`, use it for what must not be deleted**, as in `still: Order 1042`. With `visible`, the test looks right away and passes without a note, even if the app deletes the order a moment after Cancel.
 
 ### Notes after `notVisible`
 
@@ -357,6 +397,8 @@ npx mimicproof test first.yaml orders.yaml
 
 All of them are in [one report](when-a-test-fails.md#1-open-the-report). The ones that need a look come first.
 
+**If your tests share `login.yaml`, end that file with a check**, such as `- expect: { visible: Log out }`. When the password has changed one day, all of them stop at that same line, and the report shows them as one problem. Without it, each test stops at its own next check and gets a card of its own.
+
 Start every test with `open: { reset: true }`. Otherwise it may still be logged in from the test before it, and the Log in button will not be there.
 
 If your site often needs more than 10 seconds, raise the limit for the whole project in `mimicproof.config.yaml`. This is 20 seconds:
@@ -396,4 +438,5 @@ npx mimicproof test first.yaml orders.yaml --junit results.xml
 - **It has text from the screen in it**, so there may be customer data in it, as in the report. The passwords that your tests use are hidden, but in rare cases [a part of one can still show](when-a-test-fails.md#5-send-it-to-a-developer). If the project is in Git, add `results.xml` to `.gitignore` as well.
 - **`failure`** means that something was not as the test expects. **`error`** means that the app could not be checked.
 - **The exit code counts too:** `0` passed, `1` failed, `2` could not be checked. If the settings file is wrong, the run ends with `2` and writes no file, so an old one may still be there.
+- **If the output says that text of the screen is left out**, MimicProof does not know that this is a build server. Set the environment variable `CI` to `true` there. Many build servers do that themselves. The report and the file from `--junit` have the whole reason in any case.
 - Set `MY_SITE_PASSWORD` in the settings of the server, in the place it has for secrets. Do not write the password into a file.

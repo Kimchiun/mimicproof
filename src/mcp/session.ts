@@ -1,10 +1,11 @@
 import { allowed, beginning, plainAddress } from '../ai/scope.ts';
+import { RUN } from '../brand.ts';
 import { loadConfig, type AppSettings, type Config } from '../core/config.ts';
 import { App } from '../core/engine.ts';
 import { Asked } from '../core/errors.ts';
 import type { Step } from '../core/flow.ts';
 import { titleOf } from '../core/locate.ts';
-import { hideIn, looksSecret, secretsIn, traces } from '../core/secrets.ts';
+import { hideIn, looksSecret, secretsIn, traces, withoutPiece } from '../core/secrets.ts';
 import type { Driver, Platform } from '../core/types.ts';
 import { say } from '../i18n/index.ts';
 import { CODE, PASSWORD } from '../i18n/ko.ts';
@@ -19,7 +20,7 @@ export interface Host { version: string; platforms: Platform[]; /** The folder t
 /** What was operated. */
 export interface On { app: string; address: string; device: string }
 /** An app and how much of it may be shown. */
-export interface Place { name: string; platform: Platform; address: string; settings: AppSettings; scope: 'names' | 'text' }
+export interface Place { name: string; platform: Platform; address: string; settings: AppSettings; scope: 'names' | 'text'; /** The environment variables that may be typed into any field. */ env: readonly string[] }
 /** own: our words and those of the AI tool. app: what came from the app. Nothing is hidden in the end any more, so words of a file and of the app have to go through Secrets before they get in here. places: the apps it came from, and how much of them was allowed when it was read. */
 export interface Reply { on: On | On[] | null; own: Record<string, unknown>; app?: Record<string, unknown>; places?: Place[]; failed?: boolean }
 export interface Call { signal: AbortSignal; progress(done: number, all: number, what: string): void }
@@ -45,9 +46,9 @@ export async function configOf(host: Host): Promise<Config> {
 export async function placeNow(host: Host, config: Config, name: string, platform?: Platform): Promise<Place> {
   let at: ReturnType<typeof placeOf>;
   try { at = placeOf(config, name, platform && [platform], host.platforms); } catch (e) { throw new Refused(firstLine(e)); }
-  const { scope, moved } = await allowed(config, name, at.address), m = say();
+  const { scope, moved, grant } = await allowed(config, name, at.address), m = say();
   if (scope === 'off') throw new Refused([m.mcp.off(name), ...(moved === undefined ? [] : [m.ai.moved(beginning(moved))]), m.ai.turnOn(name)].join('\n'));
-  return { name, ...at, settings: config.apps[name]!, scope };
+  return { name, ...at, settings: config.apps[name]!, scope, env: grant?.env ?? [] };
 }
 
 /** Every value that must not reach the AI tool, wherever it shows up. */
@@ -69,16 +70,17 @@ export class Secrets {
 }
 
 /** Which fields a step may type into. */
-export function ruleFor(step: Step): Watch['rule'] {
+export function ruleFor(step: Step, place: Pick<Place, 'name' | 'env'>): Watch['rule'] {
   const { typed } = step, m = say().mcp;
   if (!typed) return undefined;
   if ('text' in typed) return (password) => { if (password) throw new Refused(m.passwordAsText); };
   // The app could show the value again or send it on. Text on a screen may ask for exactly that.
-  return looksSecret(typed.env) ? (password, label) => { if (!password && !looksSecret(label.replace(/[^\p{L}\p{N}]+/gu, '_')) && !CODE.test(label)) throw new Refused(m.secretElsewhere(typed.env)); } : undefined;
+  if (!looksSecret(typed.env)) return place.env.includes(typed.env) ? undefined : (password) => { if (!password) throw new Refused(m.envNotAllowed(typed.env, `${RUN} ai ${place.name} --env ${typed.env}`)); };
+  return (password, label) => { if (!password && !looksSecret(label.replace(/[^\p{L}\p{N}]+/gu, '_')) && !CODE.test(label)) throw new Refused(m.secretElsewhere(typed.env)); };
 }
 export const isPassword = (label: string): boolean => /\b(?:pass(?:word|code|phrase)|pwd)\b/i.test(label) || PASSWORD.test(label);
 
-interface Live extends Omit<Place, 'scope'> {
+interface Live extends Omit<Place, 'scope' | 'env'> {
   root: string; on: On; watch: Watch; engine: App;
   draft: Entry[];
   /** The names of the steps that the AI tool wrote. */
@@ -121,7 +123,7 @@ export class Session {
   sight(place: Pick<Place, 'scope' | 'settings'>, w: Watch, said?: ReadonlySet<string>): Sight {
     // Why a window could not be closed is told in the words that the user has put into the config file.
     const sure = (place.settings.popups ?? []).flatMap((p) => Object.values(say().engine.notClosed).map((why) => this.secrets.redact(why(titleOf(p.visible), titleOf(p.tap)))));
-    return { scope: place.scope, watch: w, redact: (s) => this.secrets.redact(s), tell: (s) => this.secrets.redact(s, said), sure };
+    return { scope: place.scope, watch: w, redact: (s) => withoutPiece(this.secrets.redact(s)), tell: (s) => withoutPiece(this.secrets.redact(s, said)), ...(said && { said }), sure };
   }
 
   /** The open app, if it may still be shown. */
@@ -138,10 +140,10 @@ export class Session {
   /** Whether the app is still there. A page that asks something in a window answers nothing before it gets an answer. */
   private async isThere({ watch: w, engine }: Live): Promise<boolean> {
     if (w.gone()) return false;
-    try { await engine.driver.snapshot(); return true; } catch (e) { return e instanceof Asked; }
+    try { await engine.driver.snapshot(); return true; } catch (e) { return e instanceof Asked && await w.answers(); }
   }
 
-  private startEngine(live: Pick<Live, 'watch' | 'settings'>, config: Config): App { return new App(live.watch.driver, live.settings, this.host.timeoutMs ?? config.timeoutMs, undefined, this.secrets.list()); }
+  private startEngine(live: Pick<Live, 'watch' | 'settings'>, config: Config): App { return new App(live.watch.driver, live.settings, this.host.timeoutMs ?? config.timeoutMs, undefined, this.secrets.list(), true); }
 
   async open(name: string, platform: Platform | undefined, call: Call): Promise<Reply> {
     const config = await configOf(this.host), place = await placeNow(this.host, config, name, platform), m = say().mcp;
@@ -152,7 +154,7 @@ export class Session {
     const w = watch(this.host.start(place.platform), place.address, isPassword), entry = entryOf('open: { reset: true }', config.root), on: On = { app: name, address: plainAddress(place.address), device: place.platform };
     const live: Live = { name, platform: place.platform, address: place.address, settings: place.settings, root: config.root, on, watch: w, engine: this.startEngine({ watch: w, settings: place.settings }, config), draft: [], titles: [], told: { events: 0, notes: 0, closed: 0 }, wasAway: false };
     this.live = live;
-    const { halt } = await this.runAll(live, [entry], call), sight = this.sight(place, w, live.engine.said);
+    const { halt } = await this.runAll(live, place, [entry], call), sight = this.sight(place, w, live.engine.said);
     on.device = w.device() ?? place.platform;
     if (halt) {
       const why = whyOf(faultOf(halt.error, false), sight), seen = eventsOf(w.driver.events(), sight), started = w.device() !== undefined;
@@ -175,7 +177,7 @@ export class Session {
     // If the app is gone by now, nothing has been done yet, and that is worth knowing.
     if (!await this.isThere(live)) return this.goneBefore(live);
     live.watch.strayed = false;
-    const { done, halt } = await this.runAll(live, entries, call);
+    const { done, halt } = await this.runAll(live, place, entries, call);
     return this.outcome(live, place, sight, done, halt, entries);
   }
 
@@ -188,7 +190,7 @@ export class Session {
     Object.assign(live, { engine: this.startEngine(live, config), draft: [], titles: [], owing: undefined, rows: undefined });
     Object.assign(live.told, { notes: 0, closed: 0 });
     live.watch.strayed = false;
-    const { done, halt } = await this.runAll(live, all, call);
+    const { done, halt } = await this.runAll(live, place, all, call);
     return this.outcome(live, place, this.sight(place, live.watch, live.engine.said), done, halt, all);
   }
 
@@ -207,12 +209,12 @@ export class Session {
   }
 
   /** Does the steps one after another, until one fails. What was done goes into the draft. */
-  private async runAll(live: Live, entries: Entry[], call: Call): Promise<{ done: Entry[]; halt?: Halt }> {
+  private async runAll(live: Live, place: Place, entries: Entry[], call: Call): Promise<{ done: Entry[]; halt?: Halt }> {
     const done: Entry[] = [];
     for (const [i, entry] of entries.entries()) {
       if (call.signal.aborted) break;
       call.progress(i, entries.length, say().mcp.doing(i + 1, entries.length));
-      const halt = await this.run(live, entry);
+      const halt = await this.run(live, place, entry);
       if (halt?.earlier) { const at = done.indexOf(halt.earlier); live.draft.splice(live.draft.indexOf(halt.earlier)); if (at >= 0) done.splice(at); }
       if (halt) return { done, halt };
       done.push(entry);
@@ -221,13 +223,14 @@ export class Session {
     return { done };
   }
 
-  private async run(live: Live, entry: Entry): Promise<Halt | undefined> {
+  private async run(live: Live, place: Place, entry: Entry): Promise<Halt | undefined> {
     const own = entry.uses === undefined, { engine, watch: w } = live;
     for (const step of entry.steps) {
       this.secrets.learn(step.secret);
       if (own) { for (const word of entry.words) engine.said.add(word); live.titles.push(step.title); if (step.typed && 'text' in step.typed) w.known.add(step.typed.text); }
-      w.rule = own ? ruleFor(step) : undefined;
-      try { await step.run(engine); }
+      w.rule = own ? ruleFor(step, place) : undefined;
+      engine.remark = undefined;
+      try { await step.run(engine); if (own) entry.remark = engine.remark; }
       catch (error) {
         const { owing } = live;
         live.owing = undefined;
@@ -239,7 +242,7 @@ export class Session {
   }
 
   private async outcome(live: Live, place: Place, sight: Sight, done: Entry[], halt: Halt | undefined, entries: Entry[]): Promise<Reply> {
-    const m = say().mcp, first = live.draft.length - done.length + 1, steps = done.map((e, i) => ({ number: first + i, step: `- ${e.source}`, result: m.result.done }));
+    const m = say().mcp, first = live.draft.length - done.length + 1, steps = done.map((e, i) => ({ number: first + i, step: `- ${e.source}`, result: m.result.done, ...(e.remark !== undefined && { note: e.remark }) }));
     const stopped = halt?.earlier ?? halt?.entry, left = entries.slice(done.length).flatMap((e) => (e === stopped ? [] : [`- ${withoutText(e)}`])), own: Record<string, unknown> = {}, app: Record<string, unknown> = {};
     if (halt && unsure(halt.error)) {
       const why = whyOf(faultOf(halt.error, halt.entry.command === 'expect'), sight);
@@ -261,6 +264,8 @@ export class Session {
     if (left.length) own.notDone = left;
     own.draftSteps = live.draft.length;
     if (live.owing) own.typed = m.typedPart;
+    // Whether there are any must not be seen from the answer, so it only depends on what was asked for.
+    if (place.scope === 'names' && entries.some((e) => e.uses !== undefined || e.command === 'expect')) own.otherNotes = m.otherNotes.names;
     return this.withScreen(live, place, own, false, undefined, app);
   }
 
@@ -306,7 +311,8 @@ export class Session {
     w.passed = !w.home();
     Object.assign(own, seen.own);
     if (notes.own.length) own.notes = notes.own;
-    if (notes.kept) own.otherNotes = m.keptNotes(notes.kept);
+    // With names only, that there is one would tell something about the screen. See above for what is said instead.
+    if (notes.kept && place.scope === 'text') own.otherNotes = m.otherNotes.text;
     if (notes.app.length) app.notes = notes.app;
     if (Object.keys(seen.app).length) app.reported = seen.app;
     return { on: live.on, places: [place], own, ...(Object.keys(app).length && { app }) };

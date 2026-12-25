@@ -49,13 +49,13 @@ export async function saveTest(session: Session, given: { file: string; name: st
   const driver = host.start(place.platform), w = watch(driver, place.address, isPassword), said = new Set<string>(), sight = session.sight(place, w, said), on: On = { ...live.on }, spare = await mkdtemp(join(tmpdir(), `${TOOL}-`));
   const stop = () => { void driver.close().catch(() => undefined); };
   /** Keeps to the same rules for typing as before, since a field may be another one this time. */
-  const kept = (all: Step[], from: Entry[]): Step[] => all.map((s, i) => ({ ...s, run: async (a) => { const own = from[i]!.uses === undefined; if (own) for (const word of from[i]!.words) { said.add(word); a.said.add(word); } if (own && s.typed && 'text' in s.typed) w.known.add(s.typed.text); w.rule = own ? ruleFor(s) : undefined; try { await s.run(a); } finally { w.rule = undefined; } } }));
+  const kept = (all: Step[], from: Entry[]): Step[] => all.map((s, i) => ({ ...s, run: async (a) => { const own = from[i]!.uses === undefined; if (own) for (const word of from[i]!.words) { said.add(word); a.said.add(word); } if (own && s.typed && 'text' in s.typed) w.known.add(s.typed.text); w.rule = own ? ruleFor(s, place) : undefined; try { await s.run(a); } finally { w.rule = undefined; } } }));
   const timeoutMs = host.timeoutMs ?? config.timeoutMs, total = steps.length + wrong.reduce((n, e) => n + e.steps.length, 0);
   let count = 0, first: RunResult, second: RunResult, report: string | undefined;
   session.others.add(driver);
   call.signal.addEventListener('abort', stop);
   try {
-    const run = (all: Step[], from: Entry[], outDir: string, what: string) => runSteps(name, kept(all, from), place.settings, w.driver, { timeoutMs, outDir, secrets: secrets.list(), onStep: () => call.progress(++count, total, what) });
+    const run = (all: Step[], from: Entry[], outDir: string, what: string) => runSteps(name, kept(all, from), place.settings, w.driver, { timeoutMs, outDir, secrets: secrets.list(), forAi: true, onStep: () => call.progress(++count, total, what) });
     first = await run(steps, owners, resolve(root, OUTPUT_DIR), m.trying);
     on.device = w.device() ?? on.device;
     report = await saveReport({ started, ms: Date.now() - started.getTime(), version: host.version, ran: [{ name, file: path, app: place.name, address: place.address, platform: place.platform, steps, result: first }], skipped: [], cwd: root, root, options: [] })
@@ -74,8 +74,8 @@ export async function saveTest(session: Session, given: { file: string; name: st
     await write(root, path, source, old !== undefined);
     const checks = entries.flatMap((e, i) => (proves(e) ? [{ number: i + 1, check: `- ${e.source}` }] : []));
     return { on, places: [place], own: {
-      ...told.own, result: m.result.saved, saved: true, file, run: `${RUN} test ${/\s/.test(file) ? `"${file}"` : file}`, checks, ...(last < entries.length - 1 && { warning: m.actsAfter(entries.length - 1 - last) }),
-      proof: m.proof, tellUser: m.tellUser, report, reportNote: m.forUser[place.scope],
+      ...told.own, result: m.result.saved, saved: true, file, run: `${RUN} test ${/\s/.test(file) ? `"${file}"` : file}`, runNote: m.runNote, checks, ...((last < entries.length - 1 || live.draft[last]!.remark !== undefined) && { warning: [...(last < entries.length - 1 ? [m.actsAfter(entries.length - 1 - last)] : []), ...(live.draft[last]!.remark !== undefined ? [m.onlyCalm] : [])].join(' ') }),
+      proof: m.proof, tellUser: place.scope === 'names' ? `${m.tellUser} ${m.tellNotes}` : m.tellUser, report, reportNote: m.forUser[place.scope],
     }, app: told.app };
   } finally {
     call.signal.removeEventListener('abort', stop);

@@ -1,6 +1,6 @@
 {
   "name": "mimicproof",
-  "version": "0.1.0-alpha.2",
+  "version": "0.1.0-alpha.3",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -31,6 +31,7 @@
     "test:report": "node --test \"tests/report/*.test.ts\"",
     "test:look": "node --test \"tests/look/*.test.ts\"",
     "test:mcp": "node --test \"tests/mcp/*.test.ts\"",
+    "test:android": "node --test --test-concurrency=1 \"tests/android/*.test.ts\"",
     "test:package": "node --test \"tests/package/*.test.ts\"",
     "mimicproof": "node src/cli.ts",
     "shop:web": "node examples/shop-web/server.ts"

@@ -94,7 +94,7 @@ export function installTimers(key: string): void {
   // The document does not list the animations inside shadow roots.
   change(w.Element.prototype, ['attachShadow'], (f, self, args) => { const root: ShadowRoot = Reflect.apply(f, self, args); shadows.push(new WeakRef(root)); return root; });
 
-  /** A clock or a banner that was already running at the tap also asks whether the work is done in some apps. If it fired after the last answer and nothing was sent, it most likely does not. loops: how many of those are still running. */
+  /** A clock or a banner that was already running at the tap also asks whether the work is done in some apps. If it fired after the last answer and nothing was sent, it most likely does not. loops: how many of those are still running, with the drawings that never end. */
   function ask(since: number, heard: number): { due: number[]; last: number; streams: number; jobs: number; loops: number } {
     const old = (t: T) => t.root.first < since, now = Date.now();
     const live = all.filter((t) => !t.over), left = live.filter((t) => !(old(t) && t.root.fires.some((at) => at > heard)));
@@ -109,6 +109,6 @@ export function installTimers(key: string): void {
     const roots = [...new Set(all.map((t) => t.root))], fired = roots.flatMap((r) => r.first < since ? r.fires.filter((at) => at > heard).slice(0, 1) : r.fires.slice(-1));
     const drawn = [...drawings].filter((d) => d.first >= since).map((d) => d.open ? now : d.last);
     // The app hears of the end of an animation a moment later.
-    return { due: [...left.map((t) => t.at + t.ms), ...moving, ...playing, ...(now < moved + 100 ? [moved + 100] : [])], last: Math.max(0, ...fired, ...drawn), streams: state.streams, jobs: [...jobs].filter((j) => j.at >= since).length, loops: live.length - left.length };
+    return { due: [...left.map((t) => t.at + t.ms), ...moving, ...playing, ...(now < moved + 100 ? [moved + 100] : [])], last: Math.max(0, ...fired, ...drawn), streams: state.streams, jobs: [...jobs].filter((j) => j.at >= since).length, loops: live.length - left.length + [...drawings].filter((d) => d.first < since && d.open > 0).length };
   }
 }

@@ -8,11 +8,12 @@ import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { startShop } from '../../examples/shop-web/server.ts';
 import { Project, configFor, connect } from '../mcp/tool.ts';
+import { forPeople } from '../people.ts';
 
 const root = resolve(import.meta.dirname, '../..');
 let dir = '', shop: Awaited<ReturnType<typeof startShop>>, packed: { files: { path: string }[]; filename: string };
 
-const { MIMICPROOF_LANG: _, ...plain } = process.env, env = { ...plain, SHOP_PASSWORD: 'shop-pass-1' };
+const { MIMICPROOF_LANG: _, ...plain } = forPeople(), env = { ...plain, SHOP_PASSWORD: 'shop-pass-1' };
 /** Uses the Node that is running. When this test runs on another version of Node, so does the installed tool. */
 const tool = (cwd: string, ...args: string[]) => new Promise<{ code: number; out: string }>((done) => {
   execFile(process.execPath, [join(dir, 'node_modules/mimicproof/dist/cli.js'), ...args], { cwd, env, encoding: 'utf8' }, (e, out, err) => done({ code: Number(e?.code ?? 0), out: out + err }));

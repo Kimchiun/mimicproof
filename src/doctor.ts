@@ -13,7 +13,7 @@ import { nodeIsNew } from './node.ts';
 
 const run = promisify(execFile);
 
-export interface Finding { ok: boolean; what: string; fix?: string }
+export interface Finding { ok: boolean; what: string; fix?: string; /** Something to know although it is fine. */ note?: string }
 const good = (what: string): Finding => ({ ok: true, what });
 const bad = (what: string, fix: string): Finding => ({ ok: false, what, fix });
 

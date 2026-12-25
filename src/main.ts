@@ -3,6 +3,8 @@ import { dirname, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { ai } from './ai/command.ts';
+import type { Teller } from './ai/output.ts';
+import { forPeople } from './ai/scope.ts';
 import { OUTPUT_DIR } from './brand.ts';
 import { loadConfig, txtEnding, type Config } from './core/config.ts';
 import { parseFlow } from './core/flow.ts';
@@ -24,7 +26,7 @@ import { saveJunit, saveReport } from './report/save.ts';
 const PLATFORMS: Platform[] = ANDROID ? ['web', 'android'] : ['web'];
 
 async function main(): Promise<number> {
-  const options = { platform: { type: 'string' }, headed: { type: 'boolean' }, device: { type: 'string' }, timeout: { type: 'string' }, junit: { type: 'string' }, lang: { type: 'string' }, flow: { type: 'string' }, steps: { type: 'string' }, find: { type: 'string' }, all: { type: 'boolean' }, json: { type: 'boolean' }, off: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' } } as const;
+  const options = { platform: { type: 'string' }, headed: { type: 'boolean' }, device: { type: 'string' }, timeout: { type: 'string' }, junit: { type: 'string' }, lang: { type: 'string' }, flow: { type: 'string' }, steps: { type: 'string' }, find: { type: 'string' }, all: { type: 'boolean' }, json: { type: 'boolean' }, off: { type: 'boolean' }, env: { type: 'string', multiple: true }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' } } as const;
   // Decide the language before reporting a wrong option.
   const given = process.argv.slice(2), spot = given.findIndex((a) => /^--lang(=|$)/.test(a));
   if (spot >= 0) setLanguage('option', given[spot]!.split('=')[1] ?? given[spot + 1] ?? '');
@@ -42,7 +44,7 @@ async function main(): Promise<number> {
   const asked = values.platform?.split(',') as Platform[] | undefined;
   for (const p of asked ?? []) if (!PLATFORMS.includes(p)) throw new Error(p === 'android' ? m.webOnly : m.badPlatform(PLATFORMS.join(', ')));
   // An option that does nothing may be one that the user counts on, such as --steps to stop before the order is placed.
-  for (const [command_, only] of [['look', ['flow', 'steps', 'find', 'all', 'json']], ['ai', ['off']]] as const) for (const o of only) if (values[o] !== undefined && command !== command_) throw new Error(say().look.onlyWith(o, command_));
+  for (const [command_, only] of [['look', ['flow', 'steps', 'find', 'all', 'json']], ['ai', ['off', 'env']]] as const) for (const o of only) if (values[o] !== undefined && command !== command_) throw new Error(say().look.onlyWith(o, command_));
   if (command === 'doctor') return doctor(asked ?? PLATFORMS);
   if (command === 'look' || command === 'ai') return screens(command, files, asked, await loadConfig(), values);
   if (command === 'mcp') {
@@ -60,11 +62,12 @@ async function main(): Promise<number> {
 
 const version = (): string => (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
 
-async function screens(command: 'look' | 'ai', apps: string[], asked: Platform[] | undefined, config: Config, values: { timeout?: string; headed?: boolean; device?: string; flow?: string; steps?: string; find?: string; all?: boolean; json?: boolean; off?: boolean }): Promise<number> {
+async function screens(command: 'look' | 'ai', apps: string[], asked: Platform[] | undefined, config: Config, values: { timeout?: string; headed?: boolean; device?: string; flow?: string; steps?: string; find?: string; all?: boolean; json?: boolean; off?: boolean; env?: string[] }): Promise<number> {
   const m = say(), all = Object.keys(config.apps), { flow, find } = values, steps = values.steps === undefined ? undefined : Number(values.steps), timeoutMs = values.timeout ? Number(values.timeout) : config.timeoutMs;
   if (!apps.length) throw new Error(m.look.needsApp(command, all.join(', '), all[0]!));
   if (apps.length > 1) throw new Error(m.look.oneApp(command));
-  if (command === 'ai') return ai(config, apps[0]!, { asked, platforms: PLATFORMS, off: values.off });
+  if (values.off && values.env) throw new Error(say().ai.offOrEnv);
+  if (command === 'ai') return ai(config, apps[0]!, { asked, platforms: PLATFORMS, off: values.off, env: values.env });
   if (!(timeoutMs >= 100)) throw new Error(m.cli.badTimeout);
   if (steps !== undefined && flow === undefined) throw new Error(m.look.needsFlow);
   if (steps !== undefined && !(Number.isInteger(steps) && steps >= 1)) throw new Error(m.look.badSteps);
@@ -104,6 +107,8 @@ async function run(files: string[], asked: Platform[] | undefined, config: Confi
 
   // The first test may already show what only the last one types, so hide all of it from the start.
   const secrets = [...new Set(flows.flatMap((f) => [...f.steps.flatMap((s) => s.secret ?? []), ...secretsIn(config.apps[f.app]!.web?.url), ...(f.steps.some((s) => s.code) ? secretsNamedIn(f.file) : [])]))];
+  // The part that decides what an AI tool may read is only loaded for one.
+  const guard = forPeople() ? undefined : new (await import('./ai/output.ts')).Guard(config, secrets);
   let failed = 0, blocked = 0, noted = 0;
   for (const platform of PLATFORMS) {
     const here = flows.filter((f) => f.on.includes(platform));
@@ -112,18 +117,11 @@ async function run(files: string[], asked: Platform[] | undefined, config: Confi
     try {
       for (const f of here) {
         console.log(`\n[${platform}] ${f.name}`);
-        const r = await runSteps(f.name, f.steps, config.apps[f.app]!, driver, {
-          timeoutMs, outDir: resolve(config.root, OUTPUT_DIR), secrets,
-          onStep: (s) => console.log(`  ${s.error === undefined ? m.passed : m.failed}  ${s.title} (${s.ms}ms)${(s.closed ?? []).map((c) => `\n        ${c}`).join('')}${s.error === undefined ? '' : `\n\n${[s.error, ...(s.file && s.line ? [m.stepAt(`${relative(process.cwd(), s.file)}:${s.line}`)] : [])].join('\n').replace(/^/gm, '    ')}\n`}`),
-        });
-        ran.push({ name: f.name, file: f.file, app: f.app, address: platform === 'web' ? config.apps[f.app]!.web?.url : config.apps[f.app]!.android?.package, platform, steps: f.steps, result: r });
-        for (const f of r.flaws) console.log(`\n  ${m.failed}  ${f.replace(/\n/g, '\n        ')}\n`);
-        for (const n of r.notes) console.log(`  ${m.note}  ${n}`);
-        if (r.againMs >= 1_000) console.log(`  ${m.info}  ${m.again((r.againMs / 1000).toFixed(1))}`);
-        if (r.watchedMs >= 1_000) console.log(`  ${m.info}  ${m.watched((r.watchedMs / 1000).toFixed(1))}`);
-        if (r.status === 'passed' && r.events.length) console.log(`  ${m.note}  ${m.passedWithErrors}`);
-        for (const e of r.events.slice(-5)) console.log(`  ${m.log}  [${e.source}] ${e.message}`);
-        if (r.status === 'passed' && (r.notes.length || r.events.length)) noted++;
+        const address = platform === 'web' ? config.apps[f.app]!.web?.url : config.apps[f.app]!.android?.package, tell = guard ? await guard.teller(f, address ?? '', driver) : forAPerson(driver, secrets);
+        const r = await runSteps(f.name, f.steps, config.apps[f.app]!, tell.driver, { timeoutMs, outDir: resolve(config.root, OUTPUT_DIR), secrets: tell.secrets, forAi: tell.forAi, onStep: (s, blocked) => { tell.step(s, blocked); } });
+        ran.push({ name: f.name, file: f.file, app: f.app, address, platform, steps: f.steps, result: r });
+        const remarks = tell.end(r, [...(r.againMs >= 1_000 ? [m.again((r.againMs / 1000).toFixed(1))] : []), ...(r.watchedMs >= 1_000 ? [m.watched((r.watchedMs / 1000).toFixed(1))] : [])]);
+        if (r.status === 'passed' && remarks) noted++;
         if (r.status !== 'passed') {
           if (r.status === 'failed') failed++; else blocked++;
           if (r.screenshot) console.log(`  ${m.screenshot} ${relative(process.cwd(), r.screenshot)}`);
@@ -134,15 +132,34 @@ async function run(files: string[], asked: Platform[] | undefined, config: Confi
   const total = flows.reduce((n, f) => n + f.on.length, 0) + skipped.length, passed = total - failed - blocked - skipped.length;
   console.log(`\n${m.summary({ total, passed, noted, failed, blocked, skipped })}`);
   const options = [...(asked ? ['--platform', asked.join(',')] : []), ...(['timeout', 'device', 'lang'] as const).flatMap((k) => (values[k] === undefined ? [] : [`--${k}`, values[k]])), ...(values.headed ? ['--headed'] : [])];
-  await save({ started, ms: Date.now() - started.getTime(), version: version(), ran, skipped: broken, cwd: process.cwd(), root: config.root, options }, values.junit);
+  await save({ started, ms: Date.now() - started.getTime(), version: version(), ran, skipped: broken, cwd: process.cwd(), root: config.root, options }, values.junit, guard?.withheld);
   return failed ? 1 : blocked || skipped.length ? 2 : 0;
 }
 
+/** Prints everything about a test. */
+function forAPerson(driver: Driver, secrets: readonly string[]): Teller {
+  const m = say().cli;
+  return {
+    driver, secrets, forAi: false,
+    step: (s, blocked) => { console.log(`  ${s.error === undefined ? m.passed : blocked ? m.stopped : m.failed}  ${s.title} (${s.ms}ms)${(s.closed ?? []).map((c) => `\n        ${c}`).join('')}${s.error === undefined ? '' : `\n\n${[s.error, ...(s.file && s.line ? [m.stepAt(`${relative(process.cwd(), s.file)}:${s.line}`)] : [])].join('\n').replace(/^/gm, '    ')}\n`}`); },
+    end: (r, times) => {
+      for (const f of r.flaws) console.log(`\n  ${m.failed}  ${f.replace(/\n/g, '\n        ')}\n`);
+      for (const n of r.notes) console.log(`  ${m.note}  ${n}`);
+      for (const t of times) console.log(`  ${m.info}  ${t}`);
+      if (r.status === 'passed' && r.events.length) console.log(`  ${m.note}  ${m.passedWithErrors}`);
+      for (const e of r.events.slice(-5)) console.log(`  ${m.log}  [${e.source}] ${e.message}`);
+      return r.notes.length > 0 || r.events.length > 0;
+    },
+  };
+}
+
 /** Saves the results as files. The tests have run by now, so nothing that goes wrong here changes how they ended. */
-async function save(all: Run, junit: string | undefined): Promise<void> {
+async function save(all: Run, junit: string | undefined, withheld = false): Promise<void> {
+  let saved = true;
   const m = say().report, why = (e: unknown) => (e instanceof Error ? e.message : String(e)).split('\n')[0]!, near = (path: string) => relative(process.cwd(), path);
-  try { console.log(m.saved(near(await saveReport(all)))); } catch (e) { console.error(m.notSaved(why(e))); }
+  try { console.log(m.saved(near(await saveReport(all)))); } catch (e) { saved = false; console.error(m.notSaved(why(e))); }
   if (junit !== undefined) try { await saveJunit(all, resolve(junit)); console.log(m.savedJunit(near(resolve(junit)))); } catch (e) { console.error(m.notSavedJunit(junit, why(e))); }
+  if (withheld) console.log(say().cli.withheld[saved ? 'saved' : 'notSaved']);
 }
 
 /** part: takes the steps to do out of a test file. Such a file may be one that others use, without an app of its own. */

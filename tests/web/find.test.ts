@@ -81,3 +81,52 @@ test('Finds things lower on the page even when there are many small scroll boxes
   const app = await web.show(`${CSS}<div id="l"></div><script>{let n=0;const add=()=>{for(let i=0;i<10;i++)l.insertAdjacentHTML('beforeend',${JSON.stringify(box(0))}+'<p>글 '+(++n)+'</p>')};add();addEventListener('scroll',()=>{if(innerHeight+scrollY>document.documentElement.scrollHeight-200)add()})}</script>`, 10_000);
   await app.scrollTo({ text: '글 150' });
 });
+
+test('A button that is really called this comes before one that only shows the word', async () => {
+  const list = '<ul><li>Milk <button aria-label="Remove Milk" onclick="d.showModal()">Delete</button></li><li>Bread <button aria-label="Remove Bread" onclick="S.other=1">Delete</button></li></ul>', ask = '<dialog id="d"><p>Delete Milk?</p><button onclick="S.done=1;d.close()">Delete</button></dialog>';
+  const app = await web.show(list + ask, 1_500);
+  await app.tap({ role: 'button', name: 'Remove Milk' });
+  await app.expect({ visible: { text: 'Delete Milk?' } });
+  await app.tap({ role: 'button', name: 'Delete' });
+  assert.deepEqual(await web.inPage('S'), { done: 1 });
+});
+
+test('A count takes every button that shows the word, whatever a screen reader calls it', async () => {
+  const app = await web.show('<ul><li>Milk <button>Delete</button></li><li>Bread <button aria-label="Delete Bread">Delete</button></li><li>Eggs <button aria-label="Delete Eggs">Delete</button></li></ul>', 500), button = { role: 'button', name: 'Delete' } as const;
+  await app.expect({ visible: button, count: 3 });
+  await failsWith(app.expect({ visible: button, count: 1 }), 'matches', /개수 기대 1, 실제 3/);
+  await app.expect({ visible: { ...button, row: 'Bread' }, count: 1 });
+});
+test('A button in a window is found by its word when the one with exactly this name is behind it', async () => {
+  const button = { role: 'button', name: 'Save' } as const, page = (behind: string) => `${behind}<div role="dialog" style="position:fixed;inset:0;background:#fff"><h2>Address</h2><button aria-label="Save address" onclick="S.address=1">Save</button></div>`;
+  for (const behind of ['<button onclick="S.page=1">Save</button>', '<button onclick="S.page=1">Save</button><p>Card <button onclick="S.page=1">Save</button></p>']) {
+    const app = await web.show(page(behind), 1_000);
+    await app.expect({ visible: button });
+    await app.tap(button);
+    assert.deepEqual(await web.inPage('S'), { address: 1 }, behind);
+  }
+  // Next to the window, both can be seen. Then the exact name counts, as without a window.
+  await (await web.show('<button onclick="S.page=1">Save</button><div role="dialog" style="position:fixed;left:0;right:0;bottom:0;background:#fff"><button aria-label="Save address" onclick="S.address=1">Save</button></div>', 1_000)).tap(button);
+  assert.deepEqual(await web.inPage('S'), { page: 1 });
+});
+test('Without a button that is really called this, the word on it is enough', async () => {
+  const one = '<button aria-label="Remove Milk" onclick="S.milk=1">Delete</button>';
+  await (await web.show(one, 1_000)).tap({ role: 'button', name: 'Delete' });
+  assert.deepEqual(await web.inPage('S'), { milk: 1 });
+  // One that nobody can see does not count.
+  await (await web.show(`${one}<button style="display:none">Delete</button>`, 1_000)).tap({ role: 'button', name: 'Delete' });
+  assert.deepEqual(await web.inPage('S'), { milk: 1 });
+  await failsWith((await web.show(one + one, 700)).tap({ role: 'button', name: 'Delete' }), 'unique');
+});
+
+test('In a row, only the buttons of that row are compared', async () => {
+  const app = await web.show('<ul><li>Milk <button aria-label="Remove Milk" onclick="S.milk=1">Delete</button></li><li>Bread <button onclick="S.bread=1">Delete</button></li></ul>', 1_500);
+  await app.tap({ role: 'button', name: 'Delete', row: 'Milk' });
+  assert.deepEqual(await web.inPage('S'), { milk: 1 });
+});
+
+test('A check that a button is gone counts those that only show the word as well', async () => {
+  const covered = '<span style="position:relative;display:inline-block;width:90px;height:30px"><button style="position:absolute;left:5px;top:5px">Delete</button><b style="position:absolute;inset:0;background:#fff">x</b></span>';
+  const app = await web.show(`<ul><li>Milk <button aria-label="Remove Milk">Delete</button> ${covered}</li><li>Bread <button>Edit</button></li></ul>`, 700);
+  for (const row of [undefined, 'Milk']) await failsWith(app.expect({ notVisible: { role: 'button', name: 'Delete', row } }), 'matches', /Remove Milk/);
+});

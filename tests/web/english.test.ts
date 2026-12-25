@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { startShop } from '../../examples/shop-web/server.ts';
+import { forPeople } from '../people.ts';
 
 // Runs the example without setting a language, just like someone who has just downloaded it.
 const cli = resolve('src/cli.ts');
@@ -18,7 +19,7 @@ before(async () => {
 });
 after(async () => { await shop.close(); await rm(dir, { recursive: true, force: true }); });
 const run = (...args: string[]) => new Promise<{ code: number; out: string }>((done) => {
-  const { MIMICPROOF_LANG: _, ...env } = process.env;
+  const { MIMICPROOF_LANG: _, ...env } = forPeople();
   execFile(process.execPath, [cli, ...args], { cwd: dir, encoding: 'utf8', env: { ...env, SHOP_PASSWORD: 'shop-pass-1' } }, (e, out, err) => done({ code: Number(e?.code ?? 0), out: out + err }));
 });
 const buggy = async (bug: string) => { await writeFile(join(dir, `${bug}.yaml`), (await readFile(join(dir, 'order.yaml'), 'utf8')).replace('{ reset: true }', `{ reset: true, params: { bug: ${bug} } }`)); return `${bug}.yaml`; };

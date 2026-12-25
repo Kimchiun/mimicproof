@@ -14,6 +14,7 @@ import { parseFlow } from '../../src/core/flow.ts';
 import { locate } from '../../src/core/locate.ts';
 import { WebDriver } from '../../src/drivers/web.ts';
 import { targetOf } from '../../src/look/line.ts';
+import { unmarked } from '../people.ts';
 
 /** Makes a program believe that a person sits in front of it. */
 const PERSON = ['--import', 'data:text/javascript,process.stdin.isTTY=true;process.stdout.isTTY=true'];
@@ -38,7 +39,7 @@ const config = (more = '', port = (counter.address() as AddressInfo).port) => `a
 
 /** A command that does not come to an end is stopped after a minute, with -1 as its code. */
 const cli = (args: string[], o: { person?: boolean; ci?: string; cwd?: string } = {}) => new Promise<{ code: number; out: string; err: string }>((done) => {
-  const { CI: _, ...rest } = process.env;
+  const rest = unmarked();
   execFile(process.execPath, [...(o.person ? PERSON : []), resolve('src/cli.ts'), ...args], { timeout: 60_000, cwd: o.cwd ?? dir, encoding: 'utf8', env: { ...rest, ...env, USERPROFILE: home, HOME: home, LOCALAPPDATA: join(home, 'AppData', 'Local'), ...(o.ci !== undefined && { CI: o.ci }) } }, (e, out, err) => done({ code: e?.killed ? -1 : Number(e?.code ?? 0), out, err }));
 });
 /** What a person does with "mimicproof ai <app>". */

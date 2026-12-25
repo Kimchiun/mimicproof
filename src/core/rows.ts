@@ -11,9 +11,10 @@ export const ROW: ReadonlySet<Role> = new Set<Role>(['listitem', 'option', 'menu
 
 /**
  * missing: the text is not on the screen. several: it is in more than one row. unclear: nobody can tell from the page where the row begins and ends.
+ * bare: the text is only in items of a list that have nothing else, as in a menu, while what was looked for is somewhere else. The row that is meant may be gone.
  * apart: what was looked for is only in a bigger box around the row, or in the one next to it.
  */
-export type Lost = 'missing' | 'several' | 'unclear' | 'apart';
+export type Lost = 'missing' | 'several' | 'unclear' | 'bare' | 'apart';
 /** alone: there is nothing in the row but the text, so it may as well be the same word in a menu. */
 export type Found = { hits: UiNode[]; row: UiNode; alone?: true } | { lost: Lost };
 
@@ -84,15 +85,15 @@ export function rowsOf(snap: Snapshot): Rows {
     if (!rows.length) {
       // An item of a list that has nothing but the text. It is a row all the same, as long as nothing else on the screen may belong to it.
       const items = new Set(marks.flatMap((mark) => { for (let p: UiNode | undefined = mark; p; p = up(p)) if (sure(p) && p.cell === undefined) return [p]; return []; })), [item] = items, within = item && items.size === 1 ? hits.filter((h) => holds(item, h)) : [];
-      return item && items.size === 1 && (within.length || !hits.length) ? { hits: within, row: item, ...(!within.length && { alone: true as const }) } : { lost: 'unclear' };
+      return item && items.size === 1 && (within.length || !hits.length) ? { hits: within, row: item, ...(!within.length && { alone: true as const }) } : { lost: marks.every((mark) => [...items].some((p) => holds(p, mark))) ? 'bare' : 'unclear' };
     }
     if (new Set(rows.map((r) => r.base!.box)).size > 1) return { lost: 'several' };
     // The first place with these words may be a title above the rows. The one in the row is what counts from here on.
     const { mark, levels, base } = rows[0]! as { mark: UiNode; levels: Level[]; base: Level }, all = spanned(mark, base.box), inside = hits.filter((h) => all.some((row) => holds(row, h)));
     if (inside.length) return closest(mark, base.box, inside);
-    // It may be only a cell of the real row. And the state of an order is often in a line of its own below it.
+    // It may be only a cell of the real row. And the state of an order is often in a line of its own below it. The numbers of the pages below a list lead to other places and say nothing about a row.
     const outer = levels.slice(levels.indexOf(base) + 1).filter((l) => l.sure || !base.sure || base.bare), beside = up(base.box)!;
-    const between = (h: UiNode) => { for (let p: UiNode | undefined = h; p; p = up(p)) if (up(p) === beside) return !base.like(p); return false; };
+    const between = (h: UiNode) => { for (let p: UiNode | undefined = h; p && !/^NAV\b/.test(p.kind ?? ''); p = up(p)) if (up(p) === beside) return !base.like(p); return false; };
     return hits.some((h) => outer.some((l) => holds(l.box, h)) || between(h)) ? { lost: 'unclear' } : { hits: [], row: base.box };
   };
 

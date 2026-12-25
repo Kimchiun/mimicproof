@@ -162,16 +162,16 @@ test('Asks about the typed values when a message came up in place of the next sc
   all.steps[0]!.typed = { env: 'SHOP_PASSWORD' };
   const t = told(run([all]));
   assert.equal(t.headline, '"Products" was not on the screen. After the last tap, this came up: "Wrong email or password".');
-  assert.equal(t.ask, 'Are the values that the test typed right, such as the password?');
+  assert.equal(t.ask, 'Type values that you know into "Password" in the app by hand. Does it work?');
   assert.deepEqual(told(run([ran('menu', ['Tap Log in', 'Check Products: visible'], [{}, failed])])).ask, 'Should "Wrong email or password" come up at this point?');
 });
 
 test('A window that came up after the last action may be why the test stopped, but not one that the test has a step for', () => {
-  const detail = 'Looking for: text="Deleted"\n  Last tapped: button name="Delete" (8,10 55x21). No text on the screen has changed since', failed = { error: `Check text="Deleted": the element is not on the screen. ${detail}`, stop: { why: 'app' as const, condition: 'exists' as const, detail } };
+  const detail = 'Looking for: text="Deleted"\n  Last tapped: button name="Delete" (8,10 55x21). The text on the screen is now the same as before', failed = { error: `Check text="Deleted": the element is not on the screen. ${detail}`, stop: { why: 'app' as const, condition: 'exists' as const, detail } };
   const came = (dialog: string, more: object) => event(`A dialog appeared: "${dialog}"`, 0, 'app', { level: 'info', dialog, ...more }), steps = ['Tap Delete', 'Check Deleted: visible'];
   const line = (dialogs: ReturnType<typeof came>[]) => told(run([ran('x', steps, [{}, failed], { dialogs })])).headline;
   assert.equal(line([came('Empty it?', {}), came('Try again later', { late: true })]), '"Deleted" was not on the screen. The app showed a message in a dialog: "Try again later".');
-  for (const dialogs of [[], [came('Empty it?', {})], [came('Delete it?', { late: true, usual: true })]]) assert.equal(line(dialogs), '"Deleted" was not on the screen. No text on the screen changed after "Delete" (button) was tapped.');
+  for (const dialogs of [[], [came('Empty it?', {})], [came('Delete it?', { late: true, usual: true })]]) assert.equal(line(dialogs), '"Deleted" was not on the screen. After "Delete" (button) was tapped, the text on the screen is now the same as before.');
 });
 
 test('Says for a list what is in it, and does not call its lines elements on the screen', () => {

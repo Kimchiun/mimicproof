@@ -63,6 +63,14 @@ const over = (style: string, seen = '<button>고르세요 ▾</button>') => `<h1
 for (const [how, style] of [['one pixel', 'position:absolute;width:1px;height:1px;clip:rect(0 0 0 0)'], ['not displayed', 'display:none'], ['narrow and transparent', 'position:absolute;left:50%;bottom:0;width:.5px;height:100%;padding:0;border:0;opacity:0']] as const) check(`Does not choose from a box that the app has hidden to draw its own: ${how}`, over(style), [pick('퀵')], { error: '눈에 보이는 상자를 tap으로' });
 check('Chooses from a transparent box that lies over a picture of it', over('position:absolute;inset:0;width:100%;opacity:0', '<span>고르세요 ▾</span>'), [pick('퀵'), see('퀵 선택')]);
 check('Shows what to write for a list that the app draws itself', '<h1>주문</h1><div role="combobox" aria-label="배송" tabindex="0">고르세요</div>', [pick('퀵')], { error: '- tap: { role: combobox, name: 배송 } 다음에 - tap: 퀵' });
+const PLAIN = "<div id='l' hidden><button onclick=\"k.textContent='퀵 선택'\">퀵</button><button>택배</button></div><p id='k'></p>", opens = "onclick=\"l.hidden=false\"";
+for (const [how, html, tap] of [
+  ['that has the name', `<h1>주문</h1><button aria-label="배송" ${opens}>고르세요</button>${PLAIN}`, '- tap: { role: button, name: 배송 }'],
+  ['that has the text', `<h1>주문</h1><button ${opens}>배송</button>${PLAIN}`, '- tap: { role: button, name: 배송 }'],
+  ['next to the text', `<h1>주문</h1><button>담기</button><div><span>배송</span> <button ${opens}>고르세요</button></div>${PLAIN}`, '- tap: { role: button, name: 고르세요 }'],
+] as const) check(`Shows what to write for a list behind an ordinary button ${how}`, html, [pick('퀵')], { error: `"배송"(이)라는 선택 상자는 화면에 없지만 버튼이 있음. 앱이 직접 그린 목록이면 두 단계로 적으면 됨: ${tap} 다음에 - tap: 퀵` });
+check('What it shows works', `<h1>주문</h1><div><span>배송</span> <button ${opens}>고르세요</button></div>${PLAIN}`, [(a) => a.tap({ role: 'button', name: '고르세요' }), (a) => a.tap({ text: '퀵' }), see('퀵 선택')]);
+check('Does not guess which button it is if there are several', '<h1>주문</h1><div><span>배송</span> <button>고르세요</button> <button>도움말</button></div>', [pick('퀵')], { error: '찾는 요소: 입력란 "배송"' });
 check('Shows what to write for a field to type into', '<h1>주문</h1><label>배송 <input></label>', [pick('퀵')], { error: '- type: { into: 배송, text: 퀵 }' });
 
 test('The name of a field is its label without the lines of its list and without an error that is not shown', async () => {

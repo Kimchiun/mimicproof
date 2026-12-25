@@ -17,6 +17,8 @@ type Move = (a: App) => Promise<unknown>;
 const tap = (text: string): Move => (a) => a.tap({ text }), press: Move = (a) => a.tap({ id: 'b' }), see = (text: string): Move => (a) => a.expect({ visible: { text } }), gone = (text: string): Move => (a) => a.expect({ notVisible: { text } });
 /** How long a message shows. The second tap has to come while the first message is still there, and the message has to be gone before the time limit. */
 const SHOWN = 1_200, LIMIT = 2_200;
+/** Ends a message. The first one stays until the second tap takes it over, however slow the computer is. The tool itself waits about a second before it taps the same button again. */
+const ends = (timer: string, then: string) => `clearTimeout(${timer});${timer}=setTimeout(()=>{${then}},${timer}?${SHOWN}:60000)`;
 const check = (name: string, html: string, moves: Move[], ok: boolean) => test(`${ok ? 'Passes' : 'Bug, fails'}: ${name}`, async () => {
   await web.show(html, 100).catch(() => undefined);
   const steps = [(a: App) => a.open({ reset: true }), ...moves].map((m, i) => ({ title: `단계 ${i}`, run: async (a: App) => { await m(a); } }));
@@ -27,7 +29,7 @@ const check = (name: string, html: string, moves: Move[], ok: boolean) => test(`
 });
 
 const copies = [press, see('복사됨'), press, see('복사됨'), gone('복사하지 못했습니다')];
-const copy = (then = "this.textContent='복사'", change = "this.textContent='복사됨'", first = '복사') => `<button data-testid="b" onclick="${change};clearTimeout(window.t);window.t=setTimeout(()=>{${then}},${SHOWN})">${first}</button>`;
+const copy = (then = "this.textContent='복사'", change = "this.textContent='복사됨'", first = '복사') => `<button data-testid="b" onclick="${change};${ends('window.t', then)}">${first}</button>`;
 const icon = (mark: string, words: string) => `<i>${mark}</i> <span>${words}</span>`, LINK = '<p>내 링크</p>', BLANK = "document.body.innerHTML=''";
 check('"Copied" turns back into "Copy", with only a button on the screen', copy(), copies, true);
 check('"Copied" turns back into "Copy", with one more line', LINK + copy(), copies, true);
@@ -38,11 +40,24 @@ check('the page goes blank after "Copied"', LINK + copy(BLANK), copies, false);
 check('the page with only a button goes blank after "Copied"', copy(BLANK), copies, false);
 check('the page with only a button becomes the sign-in screen', copy("document.body.innerHTML='<h1>로그인</h1>'"), copies, false);
 
+// "Save" says "Saved" for a moment, and the time of saving next to it changes twice: when it is saved, and when the button says "Save" again.
+const saved = [press, see('저장했습니다'), press, see('저장했습니다'), gone('저장하지 못했습니다')], NOTE = '<p id="n">제목: 산책</p>', WHEN = '<p>마지막 저장: <span id="w">없음</span></p>';
+const save = (then = "w.textContent='조금 전'") => copy(`this.textContent='저장';${then}`, "this.textContent='저장했습니다';w.textContent='방금'", '저장');
+check('the time of saving changes together with "Saved" and again after it', WHEN + save(), saved, true);
+check('the same with a line that stays', NOTE + WHEN + save(), saved, true);
+for (const later of ['14:05', '2분 전', '2 minutes ago', '2026. 12. 25.']) check(`the time of saving is written as ${later}`, WHEN + save(`w.textContent='${later}'`), saved, true);
+check('the time of saving is gone after "Saved"', WHEN + save('w.parentNode.remove()'), saved, false);
+for (const [what, then] of [['the time', "w.textContent='오류가 났습니다'"], ['the whole line', "w.parentNode.textContent='오류가 났습니다'"], ['the time, with a number', "w.textContent='오류 500'"]]) check(`an error takes the place of ${what} after "Saved"`, WHEN + save(then), saved, false);
+check('an error comes up below the time after "Saved"', WHEN + save("w.textContent='조금 전';w.parentNode.insertAdjacentHTML('afterend','<p>오류가 났습니다</p>')"), saved, false);
+const alone = (then: string) => NOTE + copy(`this.textContent='저장';${then}`, "this.textContent='저장했습니다'", '저장');
+check('the only line that was there before is gone after "Saved"', alone('n.remove()'), saved, false);
+check('the only line that was there before says something else after "Saved"', alone("n.textContent='제목 없음'"), saved, false);
+
 const adds = [tap('우산 담기'), see('담았습니다'), tap('장화 담기'), see('담았습니다'), gone('담지 못했습니다')];
 const shop = (more = '') => `<h1>상점</h1><ul id="l"><li>우산 <button onclick="say('우산')">우산 담기</button></li><li>장화 <button onclick="say('장화')">장화 담기</button></li>${more}</ul>`;
 const BOX = '<p>담았습니다</p><p>N</p><p>검은색</p><p>3,000원</p><button>장바구니 보기</button><button>닫기</button>';
 /** A message that shows for a while. also runs together with it, and end runs as it goes. */
-const toast = (inner: string, { also = '', end = '', look = 'style="position:fixed;right:10px;bottom:10px;background:#fff"' } = {}) => `<div id="t" ${look}></div><script>let k;say=(n)=>{${also};t.innerHTML=${JSON.stringify(inner)}.replaceAll('N',n);clearTimeout(k);k=setTimeout(()=>{t.innerHTML='';${end}},${SHOWN})}</script>`;
+const toast = (inner: string, { also = '', end = '', look = 'style="position:fixed;right:10px;bottom:10px;background:#fff"' } = {}) => `<div id="t" ${look}></div><script>let k;say=(n)=>{${also};t.innerHTML=${JSON.stringify(inner)}.replaceAll('N',n);${ends('k', `t.innerHTML='';${end}`)}}</script>`;
 check('a message with the product, its price and buttons', shop() + toast(BOX), adds, true);
 check('the same in the page, marked as a message', shop() + toast(BOX, { look: 'role="status"' }), adds, true);
 check('one line in the page', shop() + toast('<p>담았습니다</p>', { look: '' }), adds, true);

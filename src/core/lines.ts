@@ -1,4 +1,4 @@
-import { DATE, ENDING, saysDone, ties } from '../i18n/ko.ts';
+import { DATE, ENDING, saysDone, saysFailed, ties } from '../i18n/ko.ts';
 import { plain, reads } from './alike.ts';
 import { ROW } from './rows.ts';
 import type { Snapshot, UiNode } from './types.ts';
@@ -20,6 +20,8 @@ export interface Count { alone: Tally; word: Tally }
 /** The screen right before an action, or the screen now. */
 export interface Screen {
   raws: readonly string[];
+  /** The same lines the way an AI tool may know them, with the secrets hidden. Missing if they are the same or only people read the messages. */
+  told?: readonly string[];
   /** For each line, its place in the page (UiNode.spot). */
   spots?: readonly (number | undefined)[];
   /** Windows, menus and messages that float above the rest. Missing if there are none. */
@@ -41,14 +43,17 @@ const low = (s: string) => plain(s).toLowerCase();
 /** The text without the boundaries. */
 export const textOf = (raw: string): string => plain(raw.replace(/[\u0001\u0002\u0004]/g, '').replace(/\n/g, ' '));
 /** Avoids cleaning up the same line again and again while watching. */
-const known = new Map<string, string>();
+const cleaned = new Map<string, string>();
 const lowOf = (raw: string): string => {
-  let t = known.get(raw);
-  if (t === undefined) { if (known.size > 20_000) known.clear(); known.set(raw, t = low(textOf(raw))); }
+  let t = cleaned.get(raw);
+  if (t === undefined) { if (cleaned.size > 20_000) cleaned.clear(); cleaned.set(raw, t = low(textOf(raw))); }
   return t;
 };
 /** The pieces between buttons, fields and line breaks. "Visible" also holds if it equals one whole piece. */
 export const chunksOf = (raw: string): string[] => raw.replace(/\u0001[^\u0004]*\u0004/g, '\n').split('\n').map((s) => plain(s.replace(/\u0002/g, ''))).filter(Boolean);
+
+/** Whether a message says these words and nothing more. A full stop says nothing. A picture may, such as a trash can. */
+export const only = (message: string, words: string): boolean => { const all = low(message), want = low(words); return !!want && all.includes(want) && !/[^\p{P}\s]/u.test(all.replace(want, () => '')); };
 
 /** alone: it stands on its own. word: it is only there as words of a longer text. */
 export function whereIn(raw: string, words: string): 'alone' | 'word' | 'none' {
@@ -99,6 +104,8 @@ const CLOCK = new RegExp([
 ].map((r) => `(?<![\\p{L}\\p{N},.])(?:${r})(?![\\p{L}\\p{N}])`.replace('(?<![\\p{L}\\p{N},.])(?:(?<=', '(?:(?<=')).join('|'), 'giu');
 /** Like whereIn, but a number on its own is not looked for in dates, times, page numbers and the numbers of a list. "3" would be found or not depending on the day. */
 export const stands = (raw: string, words: string): 'alone' | 'word' | 'none' => whereIn(/^\p{N}+$/u.test(words.trim()) ? raw.replace(CLOCK, 'x') : raw, words);
+/** The same for what is said about it. Words that are only there within a secret are not there for an AI tool. If they stand on their own, the step has told that already. */
+export const known = (raw: string, told: string, words: string): 'alone' | 'word' | 'none' => { const how = stands(raw, words); return how === 'word' && told !== raw && stands(told, words) === 'none' ? 'none' : how; };
 
 /** The lines on the screen. For a driver that does not split lines, the innermost elements with text count as lines. */
 export function linesOf(snap: Snapshot): Line[] {
@@ -108,6 +115,9 @@ export function linesOf(snap: Snapshot): Line[] {
   return own.filter((n) => !outer.has(n.id)).map((node) => ({ node, raw: node.text! }));
 }
 
+/** The same lines on a screen where some texts are hidden or left out. */
+export function toldOf(lines: readonly Line[], told: Snapshot): string[] { const by = new Map(linesOf(told).map((l) => [l.node.id, l.raw])); return lines.map((l) => by.get(l.node.id) ?? ''); }
+
 /** The lines that the elements are in. */
 export function linesWith(snap: Snapshot, nodes: readonly UiNode[]): Line[] {
   const all = new Map(linesOf(snap).map((l) => [l.node.id, l])), up = new Map(snap.nodes.map((n) => [n.id, n.parent]));
@@ -115,11 +125,11 @@ export function linesWith(snap: Snapshot, nodes: readonly UiNode[]): Line[] {
 }
 
 const keyOf = (raw: string) => lowOf(raw).replace(/\p{N}+/gu, '0');
-/** Reads the screen as lines and records which windows each line is in. */
-export function screenOf(snap: Snapshot): Screen {
+/** Reads the screen as lines and records which windows each line is in. told: the same screen with the secrets hidden, for an AI tool. */
+export function screenOf(snap: Snapshot, told = snap): Screen {
   const lines = linesOf(snap), raws = lines.map((l) => l.raw), key = new Map(lines.filter((l) => l.node.role !== 'button').map((l) => [l.node.id, keyOf(l.raw)])); // Buttons are common on other screens too.
   const open = new Map(snap.nodes.filter((n) => n.float).map((n) => [n.id, { id: n.id, kind: n.float, ...(n.name !== undefined && { name: n.name }), lines: [] as string[], covers: (n.covers ?? []).flatMap((c) => key.get(c) ?? []) }]));
-  const screen = { raws, ...(lines.some((l) => l.node.spot !== undefined) && { spots: lines.map((l) => l.node.spot) }) };
+  const screen = { raws, ...(told !== snap && { told: toldOf(lines, told) }), ...(lines.some((l) => l.node.spot !== undefined) && { spots: lines.map((l) => l.node.spot) }) };
   if (!open.size) return screen;
   const up = new Map(snap.nodes.map((n) => [n.id, n.parent]));
   const within = lines.map(({ node, raw }) => {
@@ -153,7 +163,7 @@ export function count(screen: Screen, words: string, next?: Screen): Count {
   const all = { alone: new Map<string, number>(), word: new Map<string, number>() }, closed = new Map<Window, boolean>();
   const isShut = (w: Window) => { let r = closed.get(w); if (r === undefined) closed.set(w, r = shut(w, screen, next!, words)); return r; };
   screen.raws.forEach((raw, i) => {
-    const how = stands(raw, words);
+    const how = known(raw, screen.told?.[i] ?? raw, words);
     if (how === 'none' || (next && screen.within?.[i]!.some(isShut))) return;
     const k = keyOf(raw);
     all[how].set(k, (all[how].get(k) ?? 0) + 1);
@@ -230,6 +240,8 @@ function passing(then: readonly string[], here: readonly string[], next: readonl
   const buttons = new Set(next.flatMap((raw) => [...raw.matchAll(/\u0001([^\u0004]*)\u0004/g)].map((m) => keyOf(m[1]!))));
   return came.some((raw) => raw.includes('\u0001')) && !came.some((raw) => still.has(keyOf(raw))) && next.some((raw) => !now.has(keyOf(raw)) && !buttons.has(keyOf(raw)) && whereIn(raw, words) === 'none');
 }
+/** The text of a line without that of the buttons in it. */
+export const besides = (raw: string): string => textOf(raw.replace(/\u0001[^\u0004]*\u0004/g, '\n'));
 /** The lines without the text of the buttons in them. A button has a line of its own, so otherwise one changed button would count as two changed lines. */
 const bare = (raws: readonly string[]): string[] => raws.map((raw) => raw.replace(/\u0001[^\u0004]*\u0004/g, '\n')).filter((raw) => lowOf(raw));
 /** Whether two screens have the same lines. */
@@ -303,6 +315,17 @@ export function cameUp(snap: Snapshot, nodes: readonly UiNode[], then: readonly 
 /** Whether two lines are the same. Lines that differ only in their numbers are the same line. */
 export const sameLine = (a: string, b: string): boolean => keyOf(a) === keyOf(b);
 
+/** A word of a time as apps write it out: "just now", "3 minutes ago", "14:05". The Korean, Chinese and Japanese ones mean: just now, today, yesterday, a moment, some, in the morning, in the afternoon, ago, and the units from seconds to years. */
+const TIME = /^(?:\d[\d:.,/-]*(?:am|pm|s|m|h|d|(?:\ucd08|\ubd84|\uc2dc|\uc2dc\uac04|\uc77c|\uc8fc|\uac1c\uc6d4|\uc6d4|\ub144)(?:\uc804|\uc804\uc5d0)?)?|just|now|an?|few|about|less|than|at|ago|moments?|today|yesterday|am|pm|(?:sec|second|min|minute|hour|day|week|month|year)s?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|\ubc29\uae08|\uc9c0\uae08|\ub9c9|\uc870\uae08|\uc7a0\uc2dc|\uba87|\uc624\ub298|\uc5b4\uc81c|\uc624\uc804|\uc624\ud6c4|\uc804|\uc804\uc5d0|\ucd08|\ubd84|\uc2dc\uac04|\uc77c|[\d:\u5e74\u6708\u65e5\u5929\u65f6\u6642\u5c0f\u5206\u79d2\u70b9\u9ede\u949f\u9418\u9593\u95f4\u524d\u521a\u525b\u624d\u4eca\u6628\u4e0a\u4e0b\u5348\u5468\u9031\u500b\u4e2a\u6570\u6578\u51e0\u5e7e\u305f\u3063\u305f]+)$/iu;
+/** Whether two lines say the same but for the time in them, and it is still a time: "Last saved: just now" and "Last saved: 2 minutes ago". "Last saved: error" does not count. */
+export function otherTime(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((raw) => chunksOf(raw).join(' ').split(' ')) as [string[], string[]], most = Math.min(x.length, y.length);
+  let head = 0, tail = 0;
+  while (head < most && x[head] === y[head]) head++;
+  while (tail < most - head && x.at(-1 - tail) === y.at(-1 - tail)) tail++;
+  return [x, y].every((all) => { const own = all.slice(head, all.length - tail); return own.length > 0 && own.every((w) => w.length < 30 && TIME.test(w.replace(/^[(\[]+|[)\].,]+$/g, ''))); });
+}
+
 const times = (t: Tally | undefined, key: string) => t?.get(key) ?? 0;
 const total = ({ alone, word }: Count) => [...alone.values(), ...word.values()].reduce((a, b) => a + b, 0);
 
@@ -340,7 +363,7 @@ export const added = ({ all }: Past, raw: string): boolean => all.length > 1 && 
  * Whether a new line has come up in the very place of a line with the words that went away: "Apple (deleting…)" for "Apple". The app may be stuck, or it may have changed the text on purpose.
  * before: the screen right before the last action.
  */
-export const tookPlace = (before: Screen, line: Line, words: string): boolean => line.node.spot !== undefined && before.raws.some((raw, i) => before.spots?.[i] === line.node.spot && stands(raw, words) !== 'none' && !sameLine(raw, line.raw));
+export const tookPlace = (before: Screen, line: Line, words: string): boolean => line.node.spot !== undefined && before.raws.some((raw, i) => before.spots?.[i] === line.node.spot && known(raw, before.told?.[i] ?? raw, words) !== 'none' && !sameLine(raw, line.raw));
 
 /**
  * Whether other text has taken the place of the checked message (nodes) that went away. If "Added to cart" turned into "Could not add", the message did not go away by itself.
@@ -356,6 +379,9 @@ export function replaced(nodes: readonly UiNode[], raws: readonly string[], now:
 
 /** The rest of a message after the name says that it was taken away: "was removed", "deleted", "is no longer in your cart". Not "could not be removed", "is still here" or "removed? Something went wrong". */
 const REMOVED = /^\s+(?:(?:(?:was|were|is|are|(?:has|have|had)(?:\s+been)?)\s+)?(?:(?:now|just|successfully|permanently)\s+)?(?:removed|deleted|cleared|archived|dismissed|discarded|cancell?ed|moved|taken|hidden|closed|left|gone)|(?:is|are)\s+no\s+longer)(?!\p{L})/iu, NOT_REMOVED = /\b(?:not|fail\w*|errors?|wrong|still|again|unable|cannot)\b|n['’]t\b|\?/i;
+const REFUSED = /\b(?:(?:could|can|did|was|were)(?:\s+not|n['’]t)|cannot|unable\s+to|failed\s+to)\s+(?:be\s+)?(?:sav|updat|chang|appl|send|sent|submit|connect)\p{L}*|\b(?:saving|save|update|change|request|connection)\s+failed\b/iu;
+/** Whether a message says that the app could not save: "저장하지 못했습니다", "Could not save. Try again?". Not a question of a survey such as "Were you unable to change your plans?". */
+export const saysRefused = (text: string): boolean => (text.match(/[^.!?。\n]+[.!?。]?/gu) ?? []).some((s) => !s.endsWith('?') && (REFUSED.test(s) || saysFailed(s)));
 const saysRemoved = (rest: string): boolean => (REMOVED.test(rest) && !NOT_REMOVED.test(rest)) || (/^\s/.test(rest) && saysDone(rest));
 /**
  * Finds the element in a line that has the words. whole means that the element has nothing but the words. A sentence such as "<b>Apple</b> was removed",

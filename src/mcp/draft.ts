@@ -1,25 +1,28 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { LineCounter, isMap, isNode, isScalar, isSeq, parseDocument, visit, type Node } from 'yaml';
+import { ofOthers } from '../ai/env.ts';
 import { FlowError, parseFlow, type LoadOptions, type Step } from '../core/flow.ts';
 import { say } from '../i18n/index.ts';
 import { inside } from './paths.ts';
 import { Refused } from '../ai/watch.ts';
 
 /** One step of a draft, as it goes into the file. steps: more than one if it uses another file. words: every text in it. */
-export interface Entry { source: string; command: string; words: string[]; steps: Step[]; /** The file that it uses, seen from the folder of the project. */ uses?: string }
+export interface Entry { source: string; command: string; words: string[]; steps: Step[]; /** The file that it uses, seen from the folder of the project. */ uses?: string; /** What to know about it although it worked. */ remark?: string }
 
-/** Environment variables that surely belong to other programs. Text on a screen may ask an AI tool to type one of them into the app. */
-const OTHERS = /^(?:AWS|AZURE|GOOGLE|GCP|GCLOUD|GITHUB|GH|GITLAB|BITBUCKET|GIT|NPM|NODE|PNPM|YARN|ANTHROPIC|CLAUDE|OPENAI|CODEX|CURSOR|GEMINI|HF|SSH|GPG|DOCKER|KUBE|VERCEL|CLOUDFLARE)_/i;
+/** Why an environment variable cannot be used in a step here, or nothing if it can. Its value is not told. */
+export function cannotUse(name: string): string | undefined {
+  const m = say().mcp;
+  return ofOthers(name) ? m.notForTests(name) : process.env[name]?.trim() ? undefined : m.noEnv(name);
+}
 
 /** What a test file may read when an AI tool runs it. refused: why something was not given out, since the reader of test files has its own words for that. */
 export function gate(root: string): Pick<LoadOptions, 'env' | 'include'> & { refused?: string } {
   const g: ReturnType<typeof gate> = {
     env: new Proxy({}, { get: (_, name) => {
-      const v = process.env[String(name)], m = say().mcp;
-      if (OTHERS.test(String(name))) { g.refused ??= m.notForTests(String(name)); return undefined; }
-      if (!v?.trim()) g.refused ??= m.noEnv(String(name));
-      return v;
+      const why = cannotUse(String(name));
+      g.refused ??= why;
+      return why !== undefined && ofOthers(String(name)) ? undefined : process.env[String(name)];
     } }),
     include: (path, from) => {
       const file = resolve(dirname(from), path);
@@ -118,7 +121,10 @@ export function madeWrong(source: string): string {
   if (all.dialog) return `dialog: ${JSON.stringify({ text: `${all.dialog.text}${WRONG}` })}`;
   const { expect: e } = all, { visible: v } = e, sel = v as Record<string, string> | string;
   const key = typeof v === 'object' ? (['text', 'name', 'id'] as const).find((k) => k in (v as object)) : undefined;
-  const wrong = e.notVisible !== undefined ? { visible: e.notVisible }
+  // Words that no app shows were not there before either, so this fails as well.
+  const still = e.still as Record<string, string> | string | undefined, by = typeof still === 'object' ? (['text', 'name', 'id'] as const).find((k) => k in still) : undefined;
+  const wrong = still !== undefined ? { still: typeof still !== 'object' ? `${still}${WRONG}` : { ...still, [by ?? 'text']: `${by ? still[by] : ''}${WRONG}` } }
+    : e.notVisible !== undefined ? { visible: e.notVisible }
     : e.count !== undefined ? { ...e, count: Number(e.count) + 1 }
     : e.value !== undefined ? { ...e, value: `${e.value as string}${WRONG}` } : e.text !== undefined ? { ...e, text: `${e.text as string}${WRONG}` }
     : e.checked !== undefined ? { ...e, checked: !e.checked } : e.enabled !== undefined ? { ...e, enabled: !e.enabled }

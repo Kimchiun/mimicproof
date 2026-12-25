@@ -1,7 +1,7 @@
 import { within } from '../ai/scope.ts';
 import { StepFailure, answering, isKnown, type Condition } from '../core/engine.ts';
 import { Asked, EnvironmentError, NotTested, OpenFailure, ToolError } from '../core/errors.ts';
-import type { RunEvent, RunResult, Stop } from '../core/run.ts';
+import type { RunEvent, RunResult, StepResult, Stop } from '../core/run.ts';
 import { withoutTorn } from '../core/secrets.ts';
 import type { DeviceEvent } from '../core/types.ts';
 import { say } from '../i18n/index.ts';
@@ -13,7 +13,7 @@ import { holdsValue } from '../core/written.ts';
  * Decides what an AI tool gets of what happened in an app. There are two ways out: "own" is what we or the AI tool itself have written, and "app" is what came from the app.
  * Whatever is not known to be harmless counts as text of the app, and with the range "names" such text stays here.
  */
-export interface Sight { scope: 'names' | 'text'; watch: Watch; /** Hides secret values. */ redact(s: string): string; /** The same, but what the AI tool has written itself stays the way it was. */ tell(s: string): string; /** Sentences with nothing in them but words of the config file. */ sure: readonly string[] }
+export interface Sight { scope: 'names' | 'text'; watch: Watch; /** Hides secret values. */ redact(s: string): string; /** The same, but what the AI tool has written itself stays the way it was. */ tell(s: string): string; /** What the AI tool has written itself. */ said?: ReadonlySet<string>; /** Sentences with nothing in them but words of the config file. */ sure: readonly string[] }
 
 /** The most elements and characters of a screen in one answer. */
 export const MOST = 200, ROOM = 8_000;
@@ -28,7 +28,7 @@ export const afterAway = (sight: Sight): Sight => (sight.watch.passed ? { ...sig
 /** Whether text of the app may go out at all now. */
 const open = ({ scope, watch }: Sight): boolean => scope === 'text' && !watch.strayed && watch.home();
 /** A message with text of the app in it, or nothing if it must stay here. ours: we made it, out of words of the step and of the app. */
-const cleared = (s: string, sight: Sight, ours = false): string | undefined => (open(sight) && !holdsValue(s, sight.watch.values) ? cut(noQuery(ours ? sight.tell(s) : sight.redact(s))) : undefined);
+const cleared = (s: string, sight: Sight, ours = false): string | undefined => (open(sight) && !holdsValue(s, sight.watch.values, ours ? sight.said : undefined) ? cut(noQuery(ours ? sight.tell(s) : sight.redact(s))) : undefined);
 
 /** Why something stopped. check: it was an expect step. */
 export interface Fault { why: Stop['why']; condition?: Condition; status?: number; message: string; check: boolean; refused?: boolean; /** The app asks something in a window of the browser, and nothing goes on before that is answered. */ asked?: boolean }
@@ -51,15 +51,19 @@ export const FORMATS = ['2026-12-23T09:30', '2026-12-23', '2026-W52', '2026-12',
 
 /** The advice in a message that has nothing of the app in it. */
 function advice(message: string, sure: readonly string[]): string[] {
-  const { engine: m, mcp, cause } = say(), plain = [mcp.passwordAsText, m.noFields, m.noButtons, m.blank, m.hiddenBox, m.unsupported.upload, m.passwordValue, m.noChoosing, m.emptyWords, m.needsTarget];
+  const { engine: m, mcp, cause } = say(), plain = [mcp.passwordAsText, m.noFields, m.noButtons, m.blank, m.hiddenBox, m.unsupported.upload, m.passwordValue, m.noChoosing, m.emptyWords, m.needsTarget, m.stillNeedsAction, m.turnedBack];
   const lines = message.split('\n').map((l) => l.trim()), found = plain.filter((p) => lines.includes(p) || lines.some((l) => l.endsWith(`: ${p}`)));
   if (madeFrom(message, m.ownList(HOLE, HOLE))) found.push(m.ownList('...', '...'));
+  if (madeFrom(message, m.buttonList(HOLE, HOLE, HOLE))) found.push(m.buttonList('...', '...', '...'));
   if (madeFrom(message, m.typeInstead(HOLE, HOLE))) found.push(m.typeInstead('...', '...'));
   if (madeFrom(message, mcp.secretElsewhere(HOLE))) found.push(mcp.secretElsewhere('...'));
+  if (madeFrom(message, mcp.envNotAllowed(HOLE, HOLE))) found.push(mcp.envNotAllowed('...', '...'));
+  if (madeFrom(message, m.notBefore(HOLE, HOLE))) found.push(mcp.notBefore);
+  if (madeFrom(message, m.newWindow(HOLE))) found.push(m.newWindow('...'));
   if (madeFrom(message, m.sayRow(HOLE))) found.push(m.sayRow('{ text: ..., row: ... }'));
   if (madeFrom(message, m.sayAnswer(HOLE))) found.push(mcp.sayAnswer);
   // Whether a text is a part of a longer one or not there at all stays here, so only these are told.
-  for (const made of [m.rowLost.several, m.rowLost.unclear, m.rowLost.apart, m.ownDialog]) if (madeFrom(message, made(HOLE))) found.push(made('...'));
+  for (const made of [m.rowLost.several, m.rowLost.unclear, m.rowLost.bare, m.rowLost.apart, m.overRow, m.ownDialog]) if (madeFrom(message, made(HOLE))) found.push(made('...'));
   found.push(...sure.filter((s) => lines.includes(s)));
   const format = FORMATS.map((f) => cause.format(f)).find((f) => message.includes(f));
   if (format !== undefined) found.push(format);
@@ -71,7 +75,7 @@ export function whyOf(f: Fault, sight: Sight): { own: string; app?: string } {
   const m = say(), app = f.refused || f.why === 'tool' ? undefined : cleared(f.message, sight, true);
   const own = f.refused ? f.message : f.asked ? m.mcp.asksFirst
     : f.why === 'app' ? (f.check && app === undefined && ALIKE.has(f.condition!) ? m.mcp.notAsExpected : m.condition[f.condition!])
-    : f.why === 'server' ? m.mcp.down(f.status!) : f.why === 'open' ? m.mcp.notOpened : f.why === 'environment' ? m.mcp.notReached : f.why === 'test' ? m.mcp.wrongStep : m.mcp.broke;
+    : f.why === 'server' ? m.mcp.down(f.status!) : f.why === 'open' ? m.mcp.notOpened : f.why === 'environment' ? m.mcp.notReached : f.why === 'test' ? m.mcp.wrongStep : f.why === 'code' ? m.mcp.codeStopped : m.mcp.broke;
   return { own: [own, ...(f.refused || f.asked ? [] : advice(f.message, sight.sure))].join('\n'), ...(app !== undefined && { app }) };
 }
 
@@ -111,24 +115,33 @@ export function eventsOf(events: readonly (DeviceEvent | RunEvent)[], sight: Sig
       ...(errors.length && { appErrors: { count: errors.length, ...(statuses(errors).length && { serverAnswered: statuses(errors) }) } }),
       ...(turned.length && { serverSaidNo: statuses(turned) }),
       ...(dialogs.length && { dialogs: dialogs.map(() => say().mcp.closed) }),
+      // Its address may hold a token.
+      ...(events.some((e) => e.window === 'open') && { newWindow: say().mcp.newWindow }),
     },
     app: { ...(texts.length && { appErrors: texts }), ...(said.length && { dialogs: said }) },
   };
+}
+
+/** Why a step of a test stopped. asked: the app asked something that the test does not answer. */
+export function reasonOf(step: StepResult, check: boolean, sight: Sight): { own: string; app?: string; asked: boolean } {
+  const { why, condition, status } = step.stop!, asked = madeFrom(step.error!, say().engine.asking(HOLE, HOLE)), told = whyOf({ why, condition, status, message: step.error!, check, asked }, sight);
+  return { ...told, asked, ...(asked && { own: say().mcp.notAnswered }) };
 }
 
 /** What became of a whole test. titles: the names of the steps that the AI tool may read. checks: whether the step at this place is a check. */
 export function resultOf(r: RunResult, titles: readonly string[], sight: Sight, check: (at: number) => boolean): { own: Record<string, unknown>; app: Record<string, unknown> } {
   const m = say().mcp, at = r.steps.findLastIndex((s) => s.error !== undefined), step = r.steps[at], own: Record<string, unknown> = { result: m.result[r.status] }, app: Record<string, unknown> = {};
   if (step?.stop) {
-    const { why, condition, status } = step.stop, asked = madeFrom(step.error!, say().engine.asking(HOLE, HOLE)), told = whyOf({ why, condition, status, message: step.error!, check: check(at), asked }, sight);
-    own.why = asked ? m.notAnswered : told.own;
-    own.next = asked ? m.next.answer : m.next[why];
+    const told = reasonOf(step, check(at), sight);
+    own.why = told.own;
+    own.next = told.asked ? m.next.answer : m.next[step.stop.why];
     if (told.app !== undefined) app.why = told.app;
   }
-  const rest = afterAway(sight), flaws = notesOf(r.flaws, titles, rest), notes = notesOf(r.notes, titles, rest), seen = eventsOf([...new Set([...r.events, ...r.refused, ...r.dialogs])], rest);
+  const rest = afterAway(sight), names = sight.scope === 'names', flaws = notesOf(r.flaws, titles, rest), notes = notesOf(r.notes, titles, rest), seen = eventsOf([...new Set([...r.events, ...r.refused, ...r.dialogs])], rest);
   if (r.flaws.length && !step) { own.why = [m.proves, ...flaws.own].join('\n'); own.next = flaws.own.includes(m.leftAsking) ? m.next.answerLast : m.next.proof; if (flaws.app.length) app.why = flaws.app.join('\n'); }
   if (notes.own.length) own.notes = notes.own;
-  if (notes.kept) own.otherNotes = m.keptNotes(notes.kept);
+  // How many there are, or only that there is one, would tell whether a word is somewhere on the screen.
+  if (names || notes.kept) own.otherNotes = m.otherNotes[names ? 'names' : 'text'];
   if (notes.app.length) app.notes = notes.app;
   Object.assign(own, seen.own);
   if (Object.keys(seen.app).length) app.reported = seen.app;

@@ -66,7 +66,7 @@ And four rules it keeps:
 | macOS | All of MimicProof's own web tests passed on macOS 26.2. The commands on this page are **not yet tried** there |
 | Linux | With version 0.1.0-alpha.1, 925 of MimicProof's own 928 web tests passed. They have not been run there since, and the commands on this page are **not yet tried** |
 | Sites behind a company proxy or VPN | **Not yet tried** |
-| Android | Not in the npm package. The code in the repository builds, but it is **not yet tried on a device** |
+| Android | Not in the npm package. The code in the repository has been tried on **one phone, with Android 9**. What can go wrong there is listed below |
 | A report that says whether the app, the test or the environment is at fault | Planned. Today the report names errors of the app and its server, and asks you a question that helps you decide |
 | Finding elements again after the app changes, reported as "recovered" and never as "passed" | Planned |
 | iPhone | Planned |
@@ -86,6 +86,12 @@ And four rules it keeps:
 **Dates do work.** Type them as `2026-12-31` into a date field, whatever order the page shows them in. On a calendar that is part of the page, tap the day.
 
 It also does not notice text that is there but too hard to read: nearly transparent, blurred, the same color as its background, or hidden with a CSS filter. That counts as visible today.
+
+**On Android, three kinds of screens can fool it, and the result does not say so.** Android tells MimicProof too little about them. The first and the last are about apps made with Jetpack Compose. A developer can tell you whether yours is.
+
+- A Compose button with something invisible on top that takes the tap. The step passes, although the button was not tapped
+- A button that is on the screen, but does not react to taps yet. This step can pass, too
+- Text behind something that the app draws itself with Compose. It counts as visible
 
 ## Test your own site
 
@@ -326,7 +332,7 @@ It says what went wrong, shows the screen at that moment, and asks you a questio
 | `press` | `- press: enter` | Presses a key: `enter`, `tab`, `escape` or `back` |
 | `scrollTo` | `- scrollTo: Terms of service` | Scrolls up and down until the element is visible |
 | `swipe` | `- swipe: left` | Swipes across the middle of the screen |
-| `expect` | `- expect: { visible: Thank you }` | Checks what is on the screen: `visible`, `notVisible`, `text`, `value`, `enabled`, `checked`, `count` |
+| `expect` | `- expect: { visible: Thank you }` | Checks what is on the screen: `visible`, `notVisible`, [`still`](docs/guide/your-own-site.md#when-nothing-should-change), `text`, `value`, `enabled`, `checked`, `count` |
 | `use` | `- use: login.yaml` | Runs the steps of another file |
 
 Plain words match text people can see, and they have to be the whole text, not a part of it. Buttons, fields and line breaks split a text, so `visible: Banana` finds a row that reads "Banana [Delete]", but not "Banana juice". What a field holds is checked with `value` instead. For a select box, that is the option you see, such as `value: Express`. To be more precise, combine `id`, `role`, `name` and `text`: `- tap: { role: button, name: Pay }`.
@@ -351,8 +357,10 @@ Capital letters count: `place order` does not find "Place Order". Some pages onl
     - expect: { visible: { role: textbox, name: Nickname }, value: abcdefghij }
   ```
 
+- If the app changes a checkbox or a field back right after a tap or after typing, a check of `checked` or `value` fails. [How long it watches, and what to do if the app should do that](docs/guide/your-own-site.md#when-the-app-changes-it-back).
+
 - Tapping the same button twice waits until the app has finished the first tap, so nothing is sent twice by accident.
-- If everything you check after a tap was already true before the tap, the test passes with a note that says so.
+- If everything you check after a tap was already true before the tap, the test passes with a note that says so. If the tap should change nothing, write [`still`](docs/guide/your-own-site.md#when-nothing-should-change) instead of `visible`: `- expect: { still: 1 item left }`.
 
 There are no loops or conditions in YAML, on purpose. When a test needs real programming, write it in TypeScript with the same commands. Saved as `orders.ts` next to your other files, this one runs with `npx mimicproof test orders.ts`:
 
@@ -375,6 +383,7 @@ Some other commands in TypeScript:
 await app.choose({ field: 'Shipping' }, 'Express');
 await app.tap({ text: 'Delete', row: 'Apple' });
 await app.dialog({ text: 'Delete this order?', answer: 'accept' });
+await app.expect({ still: { text: '1 item left' } });
 ```
 
 **In the terminal:**
@@ -383,13 +392,15 @@ await app.dialog({ text: 'Delete this order?', answer: 'accept' });
 |---|---|
 | `npx mimicproof test first.yaml` | Runs a test. Add more files to run several |
 | `npx mimicproof look my-site` | Lists what is on the screen, with the line to write for each element. `--flow login.yaml` does the steps of that file first. `--find pay` lists only what has this text in it. `--all` lists everything, even if it is long |
-| `npx mimicproof ai my-site` | Asks you whether AI tools may see the names and IDs on the screens of this app, through `look` and the connection below. Until you allow it, they see nothing that way. [There is no such limit for `test` and the reports yet](docs/guide/ai-tool.md#what-this-does-not-cover-yet) |
+| `npx mimicproof ai my-site` | Asks you whether AI tools may see the names on the screens of this app. Until you allow it, they see nothing of it. Type this in a window that you have opened yourself. `--off` takes it back. [The reports are not part of this](docs/guide/ai-tool.md#what-this-does-not-cover) |
 | `npx mimicproof mcp` | [Lets an AI tool write tests with you](docs/guide/ai-tool.md). The AI tool starts this itself, so you do not type it |
 | `npx mimicproof doctor` | Lists what is ready, and how to fix what is not |
 
 **Options for `test`:** `--junit results.xml` also saves the results [for a build server](docs/guide/your-own-site.md#on-a-build-server). `--timeout` sets the longest wait for each step in milliseconds (10,000 by default). `--lang ko` shows messages in Korean; `lang: ko` in the config file does the same for everyone on the project. `--version` shows which version you have. `--platform web` is only needed when an app has settings for more than one platform.
 
 **Exit codes:** `0` passed, `1` failed, `2` could not be checked, because of the test file, the settings, the environment or MimicProof itself.
+
+**If the output says that text of the screen is left out**, an AI tool may be able to read it. This happens in a window that an AI tool has opened, and if you send the output to a file. The report has that text. On a build server, nothing should be left out. If it is, [set `CI` to `true` there](docs/guide/your-own-site.md#on-a-build-server).
 
 ## Working on MimicProof
 

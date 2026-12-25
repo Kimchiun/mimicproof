@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { forPeople } from '../people.ts';
 
 const head = '<!doctype html><meta charset="utf-8"><title>App</title><style>body{margin:20px;font:16px sans-serif}button{height:40px}</style>';
 const save = (more: string) => `${head}<h1>Shop</h1><button id=b>Save</button><p id=o></p>${more}`;
@@ -25,8 +26,12 @@ const PAGES: Record<string, string> = {
   api: save(`<script>b.onclick=()=>{fetch('/api/save',{method:'POST'})}</script>`),
   failed: save(`<button>Save draft</button><script>b.onclick=async()=>{const r=await fetch('/api/save',{method:'POST'});o.textContent=r.ok?'Saved':'Save failed'}</script>`),
   said: save(`<button>Save draft</button><script>b.onclick=()=>{o.textContent='Not possible right now'}</script>`),
+  toast: save(`<script>b.onclick=()=>{o.textContent='Could not save';setTimeout(()=>{o.textContent='';b.textContent='Save again'},400)}</script>`),
   gone: save(`<script>b.onclick=()=>{fetch('/gone/save',{method:'POST'}).catch(()=>{o.textContent='Could not save'})}</script>`),
   tips: save(`<script>b.onclick=()=>{o.textContent='All done!';fetch('/api/tips')}</script>`),
+  // "Saved" should come up here, and it does not. That new windows open is right. In the first one, only a clock goes on.
+  ticks: save(`<p id=k>1 s</p><script>let n=1;setInterval(()=>{k.textContent=++n+' s'},300);b.onclick=()=>{window.open('/said')}</script>`),
+  windows: save(`<script>b.onclick=()=>{window.open('/said');window.open('/said?b')}</script>`),
   icon: save(`<div style="position:fixed;inset:0 0 auto;height:300px;background:#eef"><p>We use cookies.</p><button>Settings</button><button aria-label="Close" onclick="this.parentNode.remove()"><svg width="20" height="20"><path d="M0 0L20 20"/></svg></button></div><script>b.onclick=()=>{o.textContent='Saved'}</script>`),
   thrown: save(`<script>b.onclick=()=>{throw new Error('total is undefined')}</script>`),
   background: `${head}<h1 id=h>Shop</h1><button id=b>Save</button><script>b.onclick=()=>{document.body.innerHTML='';document.documentElement.style.background='linear-gradient(red,blue)'}</script>`,
@@ -38,9 +43,10 @@ const PAGES: Record<string, string> = {
 };
 const FILES: Record<string, [string, ...string[]]> = {
   confirm: ['confirm', 'dialog: { text: Really empty it?, answer: dismiss }', 'tap: Save', 'expect: { visible: Saved }'], asks: ['asks', 'tap: Save', 'expect: { visible: Saved }'], last: ['asks', 'expect: { visible: Shop }', 'tap: Save'], other: ['asks', 'tap: Save', 'dialog: { text: Really delete?, answer: accept }'], silent: ['confirm', 'dialog: { text: Really empty it?, answer: dismiss }', 'tap: Save', 'dialog: { text: Really save?, answer: accept }'], answered: ['asks', 'tap: Save', 'dialog: { text: Really save?, answer: accept }', 'expect: { visible: Saved }'], alert: ['alert', 'tap: Save', 'expect: { visible: Shop }', 'expect: { notVisible: Could not save }'],
-  cookies: ['cookies', 'tap: Save'], veil: ['veil', 'tap: Save'], api: ['api', 'tap: Save', 'expect: { visible: Saved }'], failed: ['failed', 'tap: Save', 'expect: { visible: Saved }'], said: ['said', 'tap: Save', 'expect: { visible: Saved }'], tips: ['tips', 'tap: Save', 'expect: { visible: Saved }'], gone: ['gone', 'tap: Save', 'expect: { visible: Saved }'], thrown: ['thrown', 'tap: Save', 'expect: { visible: Saved }'], background: ['background', 'tap: Save', 'expect: { visible: Saved }'],
+  cookies: ['cookies', 'tap: Save'], veil: ['veil', 'tap: Save'], api: ['api', 'tap: Save', 'expect: { visible: Saved }'], failed: ['failed', 'tap: Save', 'expect: { visible: Saved }'], said: ['said', 'tap: Save', 'expect: { visible: Saved }'], tips: ['tips', 'tap: Save', 'expect: { visible: Saved }'], gone: ['gone', 'tap: Save', 'expect: { visible: Saved }'], toast: ['toast', 'tap: Save', 'expect: { visible: Order saved }'], thrown: ['thrown', 'tap: Save', 'expect: { visible: Saved }'], background: ['background', 'tap: Save', 'expect: { visible: Saved }'],
   refuses: ['refuses', 'tap: Enter', 'expect: { visible: No entry 401 }'], color: ['color', 'tap: Save', 'expect: { visible: Purple }'], next: ['field', 'tap: Save', 'tap: Saved'], field: ['field', 'type: { into: Title, text: Spring }', 'tap: Save', 'expect: { visible: Spring }'],
   todo: ['todo', 'type: { into: Task, text: Milk }', 'tap: Save', 'expect: { visible: Milk }'], behind: ['behind', 'tap: Save', 'expect: { visible: New customer }', 'tap: ID cards'], broken: ['broken', 'tap: Save'],
+  ticks: ['ticks', 'tap: Save', 'expect: { visible: Saved }'], windows: ['windows', 'tap: Save', 'expect: { visible: Saved }'], windowTap: ['windows', 'tap: Save', 'tap: Agree'],
 };
 const flow = (name: string, app: string, ...steps: string[]) => `name: ${name}\napp: ${app}\nsteps:\n  - open: { reset: true }\n${steps.map((s) => `  - ${s}\n`).join('')}`;
 const enter = (app: string) => flow('entry', app, 'type: { into: Password, env: APP_PW }', 'tap: Enter', 'expect: { visible: Welcome }');
@@ -60,7 +66,7 @@ async function run(files: Record<string, string>, { env = {}, args = [], order =
   await mkdir(join(cwd, 'tests'), { recursive: true });
   await writeFile(join(cwd, 'mimicproof.config.yaml'), `apps:\n${apps.map((a) => `  ${a}:\n    web:\n      url: ${url(a)}\n${a === 'offer' ? '    popups: [{ visible: Special offer, tap: Not now }]\n' : a === 'icon' && popups ? `    popups: [${popups}]\n` : ''}`).join('')}`);
   for (const [name, source] of Object.entries(files)) await writeFile(join(cwd, 'tests', name), source);
-  const { MIMICPROOF_LANG: _, ...rest } = process.env;
+  const { MIMICPROOF_LANG: _, ...rest } = forPeople();
   const done = await new Promise<{ code: number; out: string }>((ok) => execFile(process.execPath, [resolve('src/cli.ts'), 'test', ...order.map((f) => `tests/${f}`), '--timeout', '1000', '--junit', 'junit.xml', ...args], { cwd, encoding: 'utf8', env: { ...rest, ...env } }, (e, o, err) => ok({ code: Number(e?.code ?? 0), out: o + err })));
   const file = done.out.match(/^(?:Report|보고서): (.+\.html)$/m)?.[1];
   assert.ok(file, done.out);
@@ -88,11 +94,14 @@ before(async () => {
 after(async () => { server?.closeAllConnections(); server?.close(); await rm(dir, { recursive: true, force: true }); });
 
 for (const [name, what, next] of [
-  ['confirm', /^"Saved" was not on the screen\. No text on the screen changed after "Save" \(button\) was tapped\.$/, /^What to do next Tap "Save" \(button\) by hand/],
+  ['confirm', /^"Saved" was not on the screen\. After "Save" \(button\) was tapped, the text on the screen is now the same as before\.$/, /^What to do next Tap "Save" \(button\) by hand/],
   ['asks', /^The app asked "Really save\?", and the test does not answer\.$/, /Should the app ask this here\?.*right before line 6 of tests\/asks\.yaml\. To press Cancel, write "dismiss" instead of "accept": - dialog: \{ text: "Really save\?", answer: accept \}/],
   ['last', /^The app asked "Really save\?", and the test does not answer\.$/, /Add this step at the end of the test: tests\/last\.yaml\. .*: - dialog: \{ text: "Really save\?", answer: accept \}/],
   ['other', /^The window of the app says "Really save\?", not "Really delete\?"\.$/, /Should the app say "Really save\?" at this point\?.*Update the test: line 6 of tests\/other\.yaml/],
   ['silent', /^The app did not open a window that says "Really save\?"\.$/, /Should such a window come up at this point\? Yes, or not sure Send this file to a developer/],
+  // With "Should a new window open?" the answer would be Yes, and the test would lose the check that has found the bug.
+  ...['ticks', 'windows'].map((name) => [name, /^"Saved" was not on the screen\. Tapping "Save" \(button\) opened a new window\. What is in a new window cannot be handled yet\.$/, new RegExp(`Is "Saved" in the new window, or does it only come up once something is done in there\\? Yes Take this step out of the test: line 6 of tests/${name}\\.yaml\\. No, or not sure Send this file to a developer`)] as [string, RegExp, RegExp]),
+  ['windowTap', /^Could not tap "Agree"\. .*Tapping "Save" \(button\) opened a new window\./, /^What to do next Is "Agree" in the new window, .* Yes Take this step out of the test: line 6 of tests\/windowTap\.yaml\./],
   ['alert', /^"Could not save" should not come up, but the app showed it in a dialog\.$/, /Should the app say "Could not save" at this point\?/],
   ['cookies', /^Could not tap "Save"\. "We use cookies\. Please agree\. Agree" was in the way\.$/, /Does the test have to close it first.*right before line 5 of tests\/cookies\.yaml: - tap: Agree It only comes up sometimes .* mimicproof\.config\.yaml, in a list named popups under "cookies"\. .*: - \{ visible: "We use cookies\. Please agree\.", tap: Agree \}/],
   ['veil', /^Could not tap "Save"\. "Loading" was in the way\.$/, /waits up to 30 seconds\. Does it pass\?.*npx mimicproof test tests\/veil\.yaml --timeout 30000$/],
@@ -100,6 +109,7 @@ for (const [name, what, next] of [
   ['thrown', /The app reported an error: "total is undefined"\.$/, /^What to do next Send this file to a developer\. npx/],
   ['failed', /^"Saved" was not on the screen\. After the last tap, this came up: "Save failed"\. The server answered with an error \(500\): POST \/api\/save\.$/, /^What to do next Send this file to a developer\. npx/],
   ['said', /^"Saved" was not on the screen\. After the last tap, this came up: "Not possible right now"\.$/, /^What to do next Should "Not possible right now" come up at this point\?/],
+  ['toast', /^"Order saved" was not on the screen\. After the last tap, "Could not save" \(0\.\ds\) came up and went away again, and now there is "Save again"\.$/, /^What to do next Is it right that "Could not save", "Save again" came up at this point, and not "Order saved"\?/],
   ['next', /^Could not tap "Saved"\. It was not on the screen\. After the last tap, this came up: "Back to the list"\.$/, /^What to do next Should "Back to the list" come up/],
   ['tips', /this came up: "All done!"\. The server answered with an error \(500\): GET \/api\/tips\.$/, /^What to do next Send this file to a developer\. If they say that the screen was changed on purpose, update the test: line 6 of tests\/tips\.yaml\./],
   ['gone', /this came up: "Could not save"\. No answer came from the server: POST \/gone\/save\.$/, /^What to do next Send this file to a developer\./],
@@ -119,7 +129,7 @@ test('A test that checks that the server refuses something passes without a note
   assert.equal(code, 1);
   assert.equal(cards.refuses, undefined);
   assert.equal(cards.answered, undefined);
-  assert.match(out, /23 tests: 2 passed, 21 failed\s*$/m);
+  assert.match(out, /27 tests: 2 passed, 25 failed\s*$/m);
   assert.doesNotMatch(words(html.slice(html.indexOf('class="passes'))), /error|unconfirmed/i);
 });
 

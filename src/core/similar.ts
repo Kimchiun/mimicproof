@@ -20,8 +20,12 @@ export function similar(a: string, b: string): boolean {
   if (!x || !y) return false;
   if (x === y) return true;
   const [short, long] = x.length < y.length ? [x, y] : [y, x];
-  if (short.length >= 2 && long.includes(short)) return true;
-  return long.length >= 4 && distance(x, y) <= Math.max(1, Math.floor(long.length / 5));
+  return (short.length >= 2 && long.includes(short)) || mistyped(a, b);
+}
+/** Whether the difference is so small that it looks like a typing mistake. */
+export function mistyped(a: string, b: string): boolean {
+  const x = squash(a), y = squash(b), long = Math.max(x.length, y.length);
+  return !!x && !!y && (x === y || (long >= 4 && distance(x, y) <= Math.max(1, Math.floor(long / 5))));
 }
 
 /** The one known word that was probably meant. */

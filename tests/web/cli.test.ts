@@ -8,8 +8,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { after, before, test } from 'node:test';
+import { forPeople } from '../people.ts';
 
-const cli = resolve('src/cli.ts'), server = createServer((_, r) => { r.setHeader('content-type', 'text/html; charset=utf-8'); r.end('<p>본문</p>'); });
+const cli = resolve('src/cli.ts'), server = createServer((q, r) => { if (/down|empty/.test(q.url!)) r.statusCode = 503; r.setHeader('content-type', 'text/html; charset=utf-8'); r.end(q.url === '/empty' ? '' : q.url === '/down' ? '<h1>503</h1>' : '<p>본문</p>'); });
 let dir = '';
 before(async () => {
   dir = await mkdtemp(join(tmpdir(), 'mimicproof-cli-'));
@@ -26,7 +27,7 @@ before(async () => {
   await writeFile(join(dir, 'noapp.yaml'), 'name: 없는 앱\napp: shpo\nsteps:\n  - open\n');
 });
 after(async () => { server.closeAllConnections(); server.close(); await rm(dir, { recursive: true, force: true }); });
-const inside = (cwd: string, ...args: string[]) => new Promise<{ code: number; out: string }>((done) => { execFile(process.execPath, [cli, ...args], { cwd, encoding: 'utf8' }, (e, out, err) => done({ code: Number(e?.code ?? 0), out: out + err })); });
+const inside = (cwd: string, ...args: string[]) => new Promise<{ code: number; out: string }>((done) => { execFile(process.execPath, [cli, ...args], { cwd, encoding: 'utf8', env: forPeople() }, (e, out, err) => done({ code: Number(e?.code ?? 0), out: out + err })); });
 const run = (...files: string[]) => inside(dir, 'test', ...files, '--platform', 'web');
 /** Runs good.yaml with another config file. */
 const withConfig = async (config: string, ...args: string[]) => {
@@ -57,6 +58,16 @@ test('Tells which file and line the failed step is in', async () => {
   assert.equal(code, 1);
 });
 
+test('When the server is not there, no step is told as failed, since the end says that no test has failed', async () => {
+  for (const [page, step] of [['down', '검증: 본문 보임'], ['empty', '앱 열기']] as const) {
+    const { code, out } = await withConfig(`apps:\n  shop:\n    web:\n      url: http://127.0.0.1:${(server.address() as AddressInfo).port}/${page}\n`, '--platform', 'web', '--timeout', '500');
+    assert.match(out, new RegExp(`여기서 멈춤 {2}${step}`));
+    assert.match(out, /실패 0, 확인하지 못함 1/);
+    assert.doesNotMatch(out, /실패 {2}/);
+    assert.equal(code, 2);
+  }
+});
+
 test('Ends without starting a browser when there is no file to run', async () => {
   const { code, out } = await run('typo.yaml');
   assert.match(out, /1개 가운데 통과 0, 실패 0, 실행하지 못함 1: typo\.yaml/);
@@ -81,7 +92,7 @@ test('Writes why it cannot call it a pass under the step, and ends as failed', a
 test('When the time limit in the config file is wrong, does not blame an option that was not used', async () => {
   const sub = await mkdtemp(join(dir, 'sub-'));
   await writeFile(join(sub, 'mimicproof.config.yaml'), 'apps:\n  shop:\n    web:\n      url: http://127.0.0.1:1/\ntimeoutMs: 10\n');
-  const out = await new Promise<string>((done) => { execFile(process.execPath, [cli, 'test', join(dir, 'good.yaml'), '--platform', 'web'], { cwd: sub, encoding: 'utf8' }, (_e, out, err) => done(out + err)); });
+  const out = await new Promise<string>((done) => { execFile(process.execPath, [cli, 'test', join(dir, 'good.yaml'), '--platform', 'web'], { cwd: sub, encoding: 'utf8', env: forPeople() }, (_e, out, err) => done(out + err)); });
   assert.match(out, /sub-.*mimicproof\.config\.yaml: timeoutMs는 밀리초 단위이고 100 이상이어야 합니다/);
   assert.doesNotMatch(out, /--timeout/);
 });

@@ -13,6 +13,8 @@ Report: mimicproof-report\1224-0705.html
 
 Double-click that file, and it opens in your browser. It also opens without internet, and on a computer that does not have MimicProof.
 
+**If the output says that text of the screen is left out**, the reason is only in the report. So are some of the [notes](#a-pass-can-have-notes-too) of tests that passed. MimicProof does this if an AI tool may be able to read the output: in a window that an AI tool has opened, or if you send the output to a file.
+
 ![A report. At the top: Could not tap "Pay". It was not on the screen, but something similar was: "Pay later" (button). Below it are a question with what to do for each answer, and a picture of the screen with a red box around "Pay later".](../readme/report.png)
 
 **Start with "What to do next".** Most of the time it asks one question, and says what to do for each answer. If you can answer it, do that, and you are done. If there is no question, only `Send this file to a developer`, then the app or its server usually reported an error after the last action. You do not have to find out more. If it goes on with `If they say that the screen was changed on purpose`, leave the test as it is until a developer has told you so. The rest of the report shows more:
@@ -28,12 +30,12 @@ Double-click that file, and it opens in your browser. It also opens without inte
 
 - **The folder `mimicproof-report` is next to `mimicproof.config.yaml`.** The name of a report is the date and time when the run started. `1224-0705` is December 24, 7:05. A second run in the same minute gets `-2` at the end.
 - **A new run never replaces an earlier report.** Nothing deletes the old ones either, so delete those you no longer need.
-- **If you ran several tests, they are all in one report.** The ones that need a look come first.
+- **If you ran several tests, they are all in one report.** The ones that need a look come first. If one thing stopped several of them, such as a server that does not answer, they share one card: `The same thing stopped 3 tests`.
 - **`6 failed (5 stopped in the app, 1 to correct in the test)`** only says where they stopped. The app may still be fine. The one to correct has no check that proves anything.
 
 ## 2. Was the app checked at all?
 
-The report says `Could not be checked` or `Not run` above the headline when the test never got an answer about the app. Fix this first:
+The report says `Could not be checked` or `Not run` above the headline when the test never got an answer about the app. In the terminal, such a step says `STOP` and not `FAIL`. Fix this first:
 
 | What you see | What to do |
 |---|---|
@@ -43,6 +45,7 @@ The report says `Could not be checked` or `Not run` above the headline when the 
 | `Could not connect to ...` | Open the same address in your own browser. Is the site running? Is the address in `mimicproof.config.yaml` right? |
 | `The server answered with 503, so the app did not open`, or the same with 502 or 504 | Something answers at that address, but the site is not ready. Someone may be updating it. Try again a little later, or ask whoever looks after the test server |
 | `The text, name or id to look for is empty` | The test has quotes with nothing between them, as in `notVisible: ""`. To check that something is gone, name it by its ID: `expect: { notVisible: { id: total } }`. If that fails because an empty box is still on the screen, write `expect: { visible: { id: total }, text: "" }` |
+| `still compares the screen with the one right before the last action` | There was no tap or other action before this check. For something that is there when the page opens, write `visible` instead of `still` |
 | `The indentation or punctuation is off` | Compare the line it names with the line above it. Text with a `:`, `#` or comma needs quotes: `visible: "Total: $4.50"` |
 
 **If the output has no line that starts with `Report:`,** the settings file or the command is wrong, and only the terminal tells you how:
@@ -68,10 +71,13 @@ For these, there is more to check than the report says:
 | `The app asked "Delete this order?", and the test does not answer` | Do you know this question? Then add the step that the report shows. [How to answer](your-own-site.md#questions-and-messages-in-a-window). If the question is new, ask a developer whether it should be there |
 | `something similar was: "Save" (button)`, but the test looks for the message "Saved" | The button is not the message. Do not change the test to "Save". It would pass even if nothing was saved. Do the same steps by hand. If "Saved" does not come up there either, report it |
 | `The server turned down a request (401)`, or another number | The server said no to what the app sent. 401 and 403 usually mean that this account is not logged in, or not allowed to do this. 400, 409 and 422 usually mean that the server did not accept the values, for example because the name is already taken. Check the account and what the test types. If they are right, send the report to a developer |
-| `No text on the screen changed after "..." was tapped` | If that was a checkbox, skip this question. A checkbox does not change any text. Look at the picture instead. Is the element that the test wanted there, under another name? If it was the second tap on the same button, [the button may still be busy](#the-tap-came-too-early). The report also says this if a message came up and went away by itself. Tap by hand and read it. If it is an error, report it. If it is the message that the test looks for, check it right after the tap, [before any `notVisible`](your-own-site.md#checks-that-prove-something) |
+| `After "..." was tapped, the text on the screen is now the same as before` | If that was a checkbox, skip this question. A checkbox does not change any text. Look at the picture instead. Is the element that the test wanted there, under another name? If it was the second tap on the same button, [the button may still be busy](#the-tap-came-too-early) |
+| `After the last tap, "Could not save" (2.0s) came up and went away again` | The number says how long it was there. If it is an error, report it. If it is a new message for success, change the test, and check it right after the tap |
+| `It came up after the tap, but went away after 2.0s, before this step` | If this message should go away, move the check to right after the tap, [before any `notVisible`](your-own-site.md#checks-that-prove-something). If it should stay, report it |
 | `When it was tapped, nothing in the app was listening for taps on it` | Does the button work when you tap it by hand? If not, it is broken. Report it. If it does, [the tap came too early](#the-tap-came-too-early) |
 | `It was tapped right after the page opened, so the app may not have been ready for taps yet` | Open the page by hand, wait a few seconds, and tap. If nothing happens, the button is broken. Report it. If it works, [the tap came too early](#the-tap-came-too-early) |
 | `"..." should be checked, but it is not` | Did an earlier run stop halfway and leave this setting on? Then this run turned it off instead of on. [Make sure it is off](your-own-site.md#did-it-really-save) and run the test again. If it still fails, turn the setting on by hand. Is it still on when you open the page again? |
+| `"Email news" was as expected right after the last action, but then the app changed it back` | Do the same by hand, and watch the checkbox or the field for a moment. If it should keep what you did, the app has lost it. Report it. If the app changes it back on purpose, [check something that stays instead](your-own-site.md#when-the-app-changes-it-back) |
 | `The element is gone, but "Banana" is no longer on the screen either` | Should "Banana" have stayed? Then the app removed too much, or the page went blank. Report it. If it was only a message, check something that stays instead. If another message took its place, [check that one](your-own-site.md#when-one-message-replaces-another) |
 | `No answer came from the server` | Open the site in your own browser. If it does not open there either, the server has stopped. Start it again, or ask whoever looks after the test server, and run the test again. If it opens, send the report to a developer |
 | `In step 2, the server answered with an error (500)`, `In step 2, no answer came from the server`, or `In step 2, the app reported an error` | The error came earlier, so it may not be what stopped the test. Answer the question, but tell a developer about the error in any case |
@@ -151,8 +157,9 @@ The report also has a hint for many of these:
 | `... only as part of a longer text: "Welcome to Acme"` | Is the longer text right? "Not paid" is also a longer text than "Paid". If it is right, write the whole text. If this test used to pass, see [below](#only-the-look-of-the-app-changed) |
 | `... but with different capital letters: "welcome to acme"` | Write it the way the screen shows it |
 | `2 elements on the screen match it` | Say which row you mean, as in `tap: { text: Delete, row: Apple }`. In most lists and tables, the report shows this line for the first row. [More about rows](your-own-site.md#several-buttons-with-the-same-name). If one of them is left over from an earlier run, [clean it up](your-own-site.md#did-it-really-save) |
-| `It was not in the row with "Apple"` | Look at the picture. Is the button in that row? If it is in a bigger box around the row, use the heading of that box instead of "Apple". If the box has no heading, use [the ID of the button](your-own-site.md#when-row-does-not-work). If the button is missing, report it |
+| `It was not in the row with "Apple"` | Look at the picture. Is the button in that row? If the report asks you to move the mouse over the row, do that first. Some buttons [only come up then](your-own-site.md#several-buttons-with-the-same-name). If the button is in a bigger box around the row, use the heading of that box instead of "Apple". If the box has no heading, use [the ID of the button](your-own-site.md#when-row-does-not-work). If the button is missing, report it |
 | `No row with "Apple" was on the screen` | Is "Apple" written as on the screen? If it is, the row is missing. Report it |
+| `"Apple" was on the screen, but there was nothing else in its row, as in a menu` | Look at the picture. Is "Apple" only left in a menu? Then its row is gone. If the app should have kept it, report it. If you can see the whole row, `row` does not work on this page. [Use an ID or a name](your-own-site.md#when-row-does-not-work) |
 | `"Apple" is in more than one row` | Use a text that only this row has, such as the number of the order |
 | `The page does not show where the row with "Apple" begins and ends` | `row` does not work on this page. [Use an ID or a name](your-own-site.md#when-row-does-not-work) |
 | `Expected 2 of "View", but the screen shows 0`, and you can see them in the picture | Open **For developers**. If it says `another role: link 2`, they are links, not buttons. [Write `role: link`](your-own-site.md#how-to-say-which-element-you-mean) |
@@ -160,7 +167,9 @@ The report also has a hint for many of these:
 | `something similar was: "Logo" (picture)`, with exactly your word | The word is only the name of a picture. Write `tap: { role: image, name: Logo }` |
 | `This is a list to choose from` | `tap` and `type` do not work on a select box. Use `choose`. The line to write is under **For developers** |
 | `The app draws this list itself` | `choose` does not work here. Tap the box, and tap the option in the next step. Both lines are under **For developers** |
-| `Could not choose from "Choose a size". It was not on the screen`, and you can see it in the picture | This is most likely a list that the app draws itself. Write [two `tap` steps](your-own-site.md#choosing-from-a-list) instead |
+| `There was no list to choose from called "Choose a size" on the screen, but there was a button` | Tap that button by hand. If a list opens, the app draws it itself. Write the two steps that the report shows |
+| `Could not choose from "Size". It was not on the screen`, and you can see it in the picture | This may also be a list that the app draws itself. Write [two `tap` steps](your-own-site.md#choosing-from-a-list), with the words on the box and not the ones next to it |
+| `"2 items left" was not on the screen before "Tap Add" either, so it cannot have stayed` | [`still`](your-own-site.md#when-nothing-should-change) is only for what was there before the tap. If the text should come up, write `visible` |
 | You looked for an `id`, and the text is still there | The ID may have changed. Ask a developer, or look for the text instead |
 | `Some areas cannot be read: iframe` | The page has a part that comes from somewhere else, such as a card form. If what you look for is in there, MimicProof [cannot read it yet](../../README.md#what-works-today-and-what-does-not) |
 
@@ -184,9 +193,9 @@ MimicProof is strict here on purpose. If `visible: Paid` also accepted "Not paid
 
 Send the report. The picture, the steps and the full message are all in that one file, and the developer does not need MimicProof to open it. Add the test file if they do not have it.
 
-**Look through the report before you send it.** The passwords that the test types are hidden in it, and so is everything you set with `env`. Anything else that was on the screen is not, such as a customer's name or address, or a new key that the app shows. It can be in the picture and in the text. Open **For developers** too, and look there. The address of your test site is also in the report. An AI tool that opens the report [can read all of this too](ai-tool.md#what-this-does-not-cover-yet).
+**Look through the report before you send it.** The passwords that the test types are hidden in it, and so is everything you set with `env`. Anything else that was on the screen is not, such as a customer's name or address, or a new key that the app shows. It can be in the picture and in the text. Open **For developers** too, and look there. The address of your test site is also in the report. An AI tool that opens the report [can read all of this too](ai-tool.md#what-this-does-not-cover).
 
-**Known problem: in rare cases, a part of a password can be left in the report.** When the browser or your app has shortened a text, a part of the password may be left in it, or even almost all of it, such as `practice-S…`. MimicProof does not always notice that. The part can be anywhere in the report: in the lines at the top, in the picture, in the notes, under **Errors the app reported** and under **For developers**. If you see a part of a password or a key, do not send the report. Tell the developer about the error in your own words. The same text is in the terminal and in the file from `--junit`, and an AI tool can get it if you have allowed all text.
+**Known problem: in rare cases, a part of a password can be left in the report.** When the browser or your app has shortened a text, a part of the password may be left in it, or even almost all of it, such as `practice-S…`. The same goes for an app that shows a password in pieces, such as its first and second half in two boxes. MimicProof does not always notice that. The part can be anywhere in the report: in the lines at the top, in the picture, in the notes, under **Errors the app reported** and under **For developers**. If you see a part of a password or a key, do not send the report. Tell the developer about the error in your own words. The same text is in the terminal and in the file from `--junit`, and an AI tool can get it if you have allowed all text.
 
 ## A pass can have notes too
 
@@ -196,7 +205,7 @@ Send the report. The picture, the steps and the full message are all in that one
   NOTE  Everything checked after "Tap Help" was already true before it, so this run cannot tell whether it worked. Check something that it changes
 ```
 
-The test passed, but it would also have passed if the button did nothing. Add an `expect` for something that only appears after the tap.
+The test passed, but it would also have passed if the button did nothing. Add an `expect` for something that only appears after the tap. If the tap should not change anything, [write `still` instead of `visible`](your-own-site.md#when-nothing-should-change).
 
 Another one is about text that did not stay:
 
@@ -213,6 +222,14 @@ Some fields turn what you type into tags, such as the people you invite. This no
 ```
 
 The page shows something else for what you typed, such as a name, a number or a picture, so MimicProof cannot tell whether the right thing was added. Look at the page yourself once. Then check something that proves it, such as that name or the new number.
+
+This one is about [a row](your-own-site.md#several-buttons-with-the-same-name) that is not on the screen:
+
+```text
+  NOTE  No row on the screen has "Apple" in it, so "Sold out" is not there either. If the row should still be there, check it as visible, too
+```
+
+"Sold out" was never in a row with "Apple" in this run. So the app may have lost the row, for example because the product never came into the cart. Or "Apple" is written wrong in the test. If the row should be there, check something in it before the `notVisible`, such as `expect: { visible: { text: In stock, row: Apple } }`. The test then fails if the row is missing.
 
 ### A message, or something the app should keep?
 

@@ -40,6 +40,8 @@ export interface UiNode {
   float?: 'dialog' | 'fixed' | 'placed';
   /** The ids of the lines it covers. */
   covers?: string[];
+  /** A toast of Android. It goes away by itself after a few seconds. */
+  toast?: true;
   /** The app has marked it as a message for screen readers: an alert, a status. */
   live?: boolean;
   /** Some words are not wrapped in an inner element: the outer element of "<b>Apple</b> was removed". */
@@ -109,10 +111,12 @@ export type Input =
   | { kind: 'key'; key: Key }
   | { kind: 'swipe'; from: Point; to: Point };
 
-/** Whether an element receives touches. If it cannot be known, the answer is unknown instead of a guess. */
+/** Whether an element receives touches. If it cannot be known, the answer is unknown instead of a guess. blocked: it was not tapped. missed: it was, but something else got the tap. There is no taking that back, so it must not be tried again. */
 export type Reception =
   | { kind: 'yes' }
-  | { kind: 'blocked'; by: string }
+  /** unseen: nothing is over it, but people cannot see it. */
+  | { kind: 'blocked'; by: string; unseen?: true }
+  | { kind: 'missed'; by: string }
   | { kind: 'unknown'; why: string };
 
 /**
@@ -126,7 +130,7 @@ export interface Hearing { by: 'yes' | 'maybe' | 'no'; calm: number; own?: boole
 export type Outcome =
   /** Only set if what went into the field differs from what was written. For a password field, one dot per character. */
   | { kind: 'yes'; got?: string; /** Some of the written text is missing. */ lost?: boolean; /** The pieces that the app took out of the field while typing, as tag fields do. */ taken?: string[] }
-  | Exclude<Reception, { kind: 'yes' }>
+  | Exclude<Reception, { kind: 'yes' | 'missed' }>
   | { kind: 'refused'; why: string };
 
 /** One line of a select box, as people see it. */
@@ -134,10 +138,10 @@ export interface Option { label: string; /** The heading it is listed under. */ 
 
 /** Code inside the page or device does not write messages. It only sends the reason, and the driver turns it into the chosen language. */
 export type Cause = keyof Messages['cause'];
-export interface Told { kind: 'blocked' | 'unknown' | 'refused'; cause: Cause; what?: string }
+export interface Told { kind: 'blocked' | 'missed' | 'unknown' | 'refused'; cause: Cause; what?: string }
 
 /** Whether an element is completely covered by something else. unsure means that we cannot tell whether it shows through. */
-export interface Inspection { covered: 'no' | 'yes' | 'unsure'; /** What covers it. Only set if the driver knows. */ by?: string; /** Not known because that place is moving. We can tell once it stops. */ moving?: boolean; /** Not known because it is outside the screen. We can tell once it is scrolled into view. */ far?: boolean; /** By calculation, no scrolling can bring it into the screen. */ unreached?: boolean; /** For a text drawn with CSS: we could only look at the element it belongs to. */ host?: boolean }
+export interface Inspection { covered: 'no' | 'yes' | 'unsure'; /** What covers it. Only set if the driver knows. */ by?: string; /** The keyboard of the device covers it, and nothing else has to go away. */ keyboard?: boolean; /** Not known because that place is moving. We can tell once it stops. */ moving?: boolean; /** Not known because it is outside the screen. We can tell once it is scrolled into view. */ far?: boolean; /** By calculation, no scrolling can bring it into the screen. */ unreached?: boolean; /** For a text drawn with CSS: we could only look at the element it belongs to. */ host?: boolean }
 
 /** A box that people can scroll up and down. Only the ones on the screen now are listed. */
 export interface Roll {
@@ -170,12 +174,18 @@ export interface DeviceEvent {
   message: string;
   /** The text of a window of the browser that the app has opened with alert(), confirm() or prompt(). */
   dialog?: string;
+  /** The message is what a toast of Android said, one text in each line. before: it came up before the last action, but we have only heard of it now. */
+  toast?: 'fresh' | 'before';
   /** This happens in apps that work well, too, so a test that passed does not mention it. */
   usual?: true;
+  /** The browser has asked whether to leave a page with something on it that is not saved. */
+  leaving?: true;
   /** The HTTP status, if a server answered a request for a page or for data with an error. Missing for files such as pictures and scripts. */
   status?: number;
   /** No answer came to a request for data, since the server could not be reached or closed the connection. */
   unanswered?: true;
+  /** The app has opened a new window of the browser. closed: it is not there any more. */
+  window?: 'open' | 'closed';
   /** The request was for the page itself. */
   page?: boolean;
   /** The code of the app stopped with this error. */
@@ -260,10 +270,17 @@ export interface Driver {
    * With part text the text has to show; with any it is enough if some part of the element shows.
    */
   inspect(nodes: string[], part: 'text' | 'any'): Promise<Inspection[]>;
+  /** Whether people may see something of the app that is not in the last snapshot, because the platform does not tell what is behind a dialog. Missing for drivers that see everything. */
+  behind?(): Promise<boolean>;
   /** Lists the boxes that can be scrolled now, widest first. Without this, only the middle of the screen is scrolled. */
   rolls?(): Promise<Roll[]>;
   /** The element that took the last scroll instead of the box, such as a map that zooms. After asking, rolls lists places outside that element first. */
   swallowed?(): Promise<string | undefined>;
+  /**
+   * Closes the keyboard of the device if it is up and, with node, lies on that element. none: it is not. stays: it cannot be closed.
+   * left: it may be that the app has gone back to the screen before instead. Missing for drivers without such a keyboard.
+   */
+  closeKeyboard?(node?: string): Promise<'closed' | 'none' | 'stays' | 'left'>;
   /** Scrolls an element from outside the screen into view. */
   reveal(node: string): Promise<void>;
   /** Text only goes into node. If the focus is somewhere else, it types nothing and returns blocked. */

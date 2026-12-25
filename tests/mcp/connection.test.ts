@@ -104,9 +104,9 @@ test('If the browser is gone, no step counts as done', async () => {
 
     // This time it goes away in the middle of a step.
     await t.call('open_app', { app: 'shop' });
-    const step = t.call('do_step', { step: '- tap: Pay\n- expect: { visible: Never }\n- tap: Remove' });
+    const browsers = browsersOf(t.pid), step = t.call('do_step', { step: '- tap: Pay\n- expect: { visible: Never }\n- tap: Remove' });
     await wait(900);
-    await stopBrowsers(t.pid);
+    await stopBrowsers(t.pid, browsers);
     const lost = await step;
     assert.deepEqual([lost.error, lost.own.result, lost.own.steps.length, lost.own.notDone], [true, 'unknown', 1, ['- tap: Remove']], lost.text);
     assert.match(lost.own.why as string, /nobody can tell whether it was done: - expect: \{ visible: Never \}/);

@@ -49,7 +49,7 @@ h2 { font-size:23px; line-height:1.38; letter-spacing:-.012em; margin:1px 0 5px 
 .path.long .dot { width:10px; height:10px; margin-right:5px; font-size:0; line-height:10px } .path.long .dot + .dot::before { width:5px; top:4px } .path.long .not-run.dot::before { top:2px } .path.long .stop { width:14px; height:14px; margin:-2px 11px -2px 5px }
 
 .body { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,43%); grid-template-rows:auto 1fr; gap:22px 30px; padding:20px 24px 24px } .body.alone { grid-template-columns:minmax(0,1fr) } figure { grid-column:2; grid-row:1/3 } .rest { grid-column:1; min-width:0 } .rest:empty { display:none } .rest > .part:first-child { margin-top:0 }
-h3 { font-size:16px; line-height:1.4; margin-bottom:7px } .part { margin-top:24px }
+h3 { font-size:16px; line-height:1.4; margin-bottom:7px } .part { margin-top:24px } h3 .w,.row > summary .w { color:var(--sub); font-size:14px; font-weight:400 } h3 .w::before,.row > summary .w::before { content:"· " }
 .next { background:var(--soft); border-radius:11px; padding:14px 18px 15px } .next ul { display:grid; grid-template-columns:fit-content(45%) minmax(0,1fr); gap:6px 14px; margin-top:9px } .next li { grid-column:1/-1; display:grid; grid-template-columns:auto minmax(0,1fr); grid-template-columns:subgrid }
 .next dl { margin-top:9px } .next dt { color:var(--sub); font-size:14px } .next dd { margin-bottom:8px } .next dd .cmd { margin-top:3px }
 .cmd { display:block; width:fit-content; max-width:100%; margin-top:10px; padding:5px 11px; background:var(--card); border:1px solid var(--line); border-radius:7px; font-size:13px; line-height:1.6; -webkit-user-select:all; user-select:all }

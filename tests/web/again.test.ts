@@ -226,6 +226,28 @@ test('Does not submit a step twice while the app works out a key from a password
   assert.deepEqual(await web.inPage('S.sent'), [1, 2]);
 });
 
+test('Does not submit a step twice when a drawing loop that always runs moves the app on', { timeout: 40_000 }, async () => {
+  const app = await web.show(`<h1 id="h">1단계</h1><p id="m"></p><button data-testid="next" onclick="send()">다음</button><script>let step=1,due;(function f(){if(Date.now()>due){due=undefined;step++;h.textContent=step+'단계';m.textContent=''}requestAnimationFrame(f)})();window.send=async()=>{(S.sent??=[]).push(step);await fetch('/quick',{method:'POST'});m.textContent='저장했습니다';due=Date.now()+3000}</script>`, 5_000);
+  await app.tap({ id: 'next' });
+  await app.tap({ id: 'next' });
+  await app.expect({ visible: { text: '3단계' } });
+  assert.deepEqual(await web.inPage('S.sent'), [1, 2]);
+});
+
+const MENU = (js: string) => `<a href="#" onclick="go('목록');return false">모든 글</a> <a href="#" onclick="go('설정');return false">내 정보</a><h1 id="h">목록</h1><script>window.go=async(to)=>{(S.sent??=[]).push(to);${js}}</script>`;
+test('Taps a link again soon when the test has been on another screen since, although the screen is the same as before the first tap', { timeout: 40_000 }, async () => {
+  const app = await web.show(MENU("await fetch('/quick');h.textContent=to"), 8_000);
+  for (const text of ['내 정보', '모든 글', '내 정보', '모든 글']) await app.tap({ text });
+  await app.expect({ visible: { role: 'heading', name: '목록' } });
+  assert.deepEqual(await web.inPage('S.sent'), ['설정', '목록', '설정', '목록']);
+  assert.ok(app.againMs < 6_000, `${app.againMs}`);
+});
+test('Still waits before it taps the link again if the screen in between only said that the app was at it', { timeout: 40_000 }, async () => {
+  const app = await web.show(MENU("if(to==='설정'){h.textContent='옮기는 중입니다';await fetch('/quick')}else h.textContent=to"), 3_000);
+  for (const text of ['내 정보', '모든 글', '내 정보']) await app.tap({ text });
+  assert.ok(app.againMs > 2_000, `${app.againMs}`);
+});
+
 test('Does not submit a step twice when a clock that ran before the tap moves the app on', { timeout: 40_000 }, async () => {
   const app = await web.show(`<p id="c"></p><h1 id="h">1단계</h1><p id="m"></p><button data-testid="next" onclick="send()">다음</button><script>let step=1,due;setInterval(()=>{c.textContent=new Date().toLocaleTimeString();if(Date.now()>due){due=undefined;step++;h.textContent=step+'단계';m.textContent=''}},1000);window.send=async()=>{(S.sent??=[]).push(step);await fetch('/quick',{method:'POST'});m.textContent='저장했습니다';due=Date.now()+3000}</script>`, 5_000);
   await app.tap({ id: 'next' });

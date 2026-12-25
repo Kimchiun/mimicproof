@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { App } from '../../src/core/engine.ts';
-import { EnvironmentError } from '../../src/core/errors.ts';
+import { EnvironmentError, OpenFailure } from '../../src/core/errors.ts';
 import { parseFlow } from '../../src/core/flow.ts';
 import { runSteps } from '../../src/core/run.ts';
 import type { DeviceEvent, Driver } from '../../src/core/types.ts';
@@ -36,6 +36,19 @@ test('A run without a check does not pass, and environment problems are kept apa
   assert.equal(idle.status, 'failed');
   assert.match(idle.flaws.join(), /확인\(expect\) 단계가 없습니다/);
   assert.equal((await run(new FakeDriver([]), async () => { throw new EnvironmentError('꺼져 있음'); })).status, 'blocked');
+});
+
+test('A step that stopped because of something other than the app is not told as failed', async () => {
+  const told: boolean[] = [], stopped = (step: (a: App) => Promise<void>) => runSteps('시험', [{ title: '단계', run: step }], {}, new FakeDriver([]), { timeoutMs: 50, outDir, onStep: (_, blocked) => told.push(blocked) });
+  await stopped(async () => { throw new EnvironmentError('꺼져 있음'); });
+  await stopped((a) => a.tap({ id: 'ok' }));
+  assert.deepEqual(told, [true, false]);
+});
+
+test('Remembers what the field is called on the screen', async () => {
+  const field = node({ role: 'textbox', testId: 'pw', name: '비밀번호', editable: true, focused: true, value: '가' }), d = new FakeDriver([field]);
+  const r = await run(d, (a) => a.type({ id: 'pw' }, '가'), (a) => a.expect({ visible: { id: 'pw' } }));
+  assert.deepEqual(r.steps.map((s) => s.into), ['비밀번호', undefined]);
 });
 
 test('Removes the failure screenshot of the last run when it runs again', async () => {
@@ -86,6 +99,13 @@ test('A server that says that it is not there is not a failure of the app, as lo
     assert.deepEqual(r.steps[1]!.stop, { why: 'server', status });
     assert.match(r.steps[1]!.error!, new RegExp(`HTTP ${status}`));
   }
+});
+
+test('It is the same if the browser has nothing to show, because the answer was empty', async () => {
+  const empty = async (status: number) => { const { d, tell } = reporting(false, { status, page: true, message: `GET http://a/: HTTP ${status}` }); return run(d, async () => { await tell(); throw new OpenFailure('빈 답'); }); };
+  const r = await empty(503);
+  assert.deepEqual([r.status, r.steps[0]!.stop], ['blocked', { why: 'server', status: 503 }]);
+  assert.equal((await empty(500)).status, 'failed');
 });
 
 test('It stays a failure if the app had opened, if the page itself has an error, or if only a request for data was answered that way', async () => {

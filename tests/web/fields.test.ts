@@ -45,14 +45,47 @@ test('When there is nothing to tap or to check, names the buttons on the screen'
   await failsWith(app.expect({ visible: { id: 'pay' } }), 'exists', /화면에 있는 버튼과 링크: "취소", "홈으로"\n/);
 });
 
+test('Tells for how long a message was there that has gone away again', async () => {
+  const app = await web.show(`<button onclick="setTimeout(()=>{const p=document.body.appendChild(document.createElement('p'));p.textContent='저장하지 못했습니다';setTimeout(()=>p.remove(),500)},100)">저장</button>`, 1_500);
+  await app.tap({ text: '저장' });
+  await failsWith(app.expect({ visible: { text: '저장했습니다' } }), 'exists', /떴다가 사라진 글자: "저장하지 못했습니다" \(0\.[4-9]초\)/);
+});
+
 test('When the screen did not change, says what was tapped, and says nothing for actions that do not change text', async () => {
   const app = await web.show('<label><input type="checkbox" id="c"> 문 앞에 두기</label><button>주문</button><input id="n">', 300);
   await app.tap({ text: '주문' });
-  await failsWith(app.expect({ visible: { text: '완료' } }), 'exists', /마지막으로 누른 것: .*"주문"[\s\S]*글자가 달라지지 않음/);
+  await failsWith(app.expect({ visible: { text: '완료' } }), 'exists', /마지막으로 누른 것: .*"주문"[\s\S]*글자는 누르기 전과 같음/);
   await app.tap({ id: 'c' });
   await failsWith(app.expect({ visible: { text: '완료' } }), 'exists', /^((?!달라지지 않음)[\s\S])*$/);
   await app.type({ id: 'n' }, '김');
   await failsWith(app.expect({ visible: { text: '완료' } }), 'exists', /^((?!달라지지 않음)[\s\S])*$/);
+});
+
+test('When the last tap opened a new window that is still open, says so', async () => {
+  const link = (words: string, more = '') => `<a href="/frame?token=abc123" target="_blank" ${more}>${words}</a>`, missing = { visible: { text: '카드 결제' } }, opened = /마지막으로 누른 것: .*"약관".*새 창이 열림/, none = /^((?!새 창)[\s\S])*$/;
+  const app = await web.show(`${link('약관')}<button>그대로</button>`, 400);
+  await app.tap({ text: '약관' });
+  await assert.rejects(app.expect(missing), (e: Error) => { assert.match(e.message, opened); assert.doesNotMatch(e.message, /누르기 전과 같음|abc123/); return true; });
+  // A window from an earlier tap is not what this one has done.
+  await app.tap({ text: '그대로' });
+  await failsWith(app.expect(missing), 'exists', none);
+  const both = await web.show(`${link('약관', 'onclick="p.textContent=\'팝업을 허용해 주세요\'"')}<p id="p"></p>`, 400);
+  await both.tap({ text: '약관' });
+  await failsWith(both.expect(missing), 'exists', /나타난 글자: "팝업을 허용해 주세요"[\s\S]*새 창이 열림/);
+  // A link to a file opens a window that closes again as the download begins.
+  const closed = await web.show('<a href="/file" target="_blank">받기</a><button onclick="const w=window.open(\'/frame\');setTimeout(()=>w.close(),100)">잠깐</button><button onclick="setTimeout(()=>window.open(\'/frame\'),700)">나중에</button>', 1_000);
+  for (const words of ['받기', '잠깐']) { await closed.tap({ text: words }); await failsWith(closed.expect(missing), 'exists', none); }
+  await closed.tap({ text: '나중에' });
+  await failsWith(closed.expect(missing), 'exists', /새 창이 열림/);
+  // The server of the new window takes its time. Each window is told once.
+  web.wait = 1_500;
+  const slow = await web.show('<a href="/wait" target="_blank">약관</a>', 300);
+  await slow.tap({ text: '약관' });
+  const told = () => web.driver.events().filter((e) => /\/wait$/.test(e.message)).map((e) => e.window);
+  assert.deepEqual(told(), ['open']);
+  await failsWith(slow.expect(missing), 'exists', /새 창이 열림/);
+  await web.inPage('new Promise((r) => setTimeout(r, 1500))');
+  assert.deepEqual(told(), ['open']);
 });
 
 test('A secret made only of spaces does not mask other text', async () => {

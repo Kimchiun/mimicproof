@@ -4,12 +4,14 @@ import { isMap, isNode, isScalar, parseDocument, stringify } from 'yaml';
 import { allowed, beginning, plainAddress } from '../ai/scope.ts';
 import { CONFIG_FILE, RUN } from '../brand.ts';
 import { loadConfig, type AppSettings, type Config } from '../core/config.ts';
+import { mayBeAllowed } from '../ai/env.ts';
 import { looksSecret } from '../core/secrets.ts';
 import type { Platform } from '../core/types.ts';
 import { android, answers, type Finding } from '../doctor.ts';
 import { launchBrowser } from '../drivers/web.ts';
 import { say } from '../i18n/index.ts';
 import { nodeIsNew } from '../node.ts';
+import { cannotUse } from './draft.ts';
 import { noProject } from './paths.ts';
 import { RECORD_DIR } from './record.ts';
 import { configOf, type Host, type Reply } from './session.ts';
@@ -24,7 +26,7 @@ export function isNear(url: string): boolean {
 const good = (what: string): Finding => ({ ok: true, what }), bad = (what: string, fix: string): Finding => ({ ok: false, what, fix });
 
 /** What is needed to run tests, and what the config file says now. Nothing of any app is in it. */
-export async function checkSetup(host: Host, platform: Platform | undefined, redact: (s: string) => string): Promise<Reply> {
+export async function checkSetup(host: Host, platform: Platform | undefined, env: readonly string[], redact: (s: string) => string): Promise<Reply> {
   const { doctor: d } = say(), checks: Finding[] = [nodeIsNew() ? good(`Node.js ${process.versions.node}`) : bad(`Node.js ${process.versions.node}`, d.installNode)];
   let config: Config | undefined;
   try { config = await configOf(host); checks.push(good(d.apps(Object.keys(config.apps).join(', ')))); } catch (e) { checks.push(bad(redact((e as Error).message), say().mcp.useSetUp)); }
@@ -35,17 +37,25 @@ export async function checkSetup(host: Host, platform: Platform | undefined, red
   }
   if (wants('android')) checks.push(...await android());
   const apps = config && await Promise.all(Object.entries(config.apps).map(async ([name, app]) => ({ name, ...await about(config, name, app, host.platforms) })));
+  // Only whether there is a value. Otherwise the AI tool gets to know that in the middle of a login.
+  for (const name of new Set(env)) {
+    const m = say().mcp, why = cannotUse(name), closed = (apps ?? []).filter((a) => !a.mayType?.includes(name));
+    checks.push(why === undefined ? { ...good(m.envSet(name)), ...(mayBeAllowed(name) && closed.length && { note: m.envOrdinary(`${RUN} ai ${closed.length === 1 ? closed[0]!.name : '<app>'} --env ${name}`) }) } : bad(m.envNotSet(name), why));
+  }
   for (const a of apps ?? []) if (a.answers === false && wants('web')) checks.push(bad(d.notConnected(a.name, a.address!), d.startApp));
-  return { on: null, own: { ready: checks.every((c) => c.ok), checks: checks.map(({ ok, what, fix }) => ({ ok, what, ...(fix && { fix }) })), ...(config && { config: relative(host.cwd, config.path) || CONFIG_FILE, apps, record: RECORD_DIR }) } };
+  return { on: null, own: { ready: checks.every((c) => c.ok), checks: checks.map(({ ok, what, fix, note }) => ({ ok, what, ...(fix && { fix }), ...(note && { note }) })), ...(config && { config: relative(host.cwd, config.path) || CONFIG_FILE, apps, record: RECORD_DIR }) } };
 }
 
-async function about(config: Config, name: string, app: AppSettings, platforms: Platform[]): Promise<{ address?: string; answers?: boolean } & Record<string, unknown>> {
+/** Before the user has allowed an app, nothing but its first page is asked for. A path may do something, such as /restart, and an AI tool can write any into the config file. */
+const onlyServer = (address: string): string => (/^https?:/i.test(address) ? new URL('/', address).href : address);
+
+async function about(config: Config, name: string, app: AppSettings, platforms: Platform[]): Promise<{ address?: string; answers?: boolean; mayType?: string[] } & Record<string, unknown>> {
   const on = platforms.filter((p) => app[p]), address = app.web?.url ?? app.android?.package, { grant, scope } = address === undefined ? { scope: 'off' as const, grant: undefined } : await allowed(config, name, address), m = say().mcp;
   // Text on a page could make an AI tool put what it knows into an address. So one that is further away is only asked once the user has allowed the app, and wherever it sends us is not asked at all.
   const ask = app.web && (grant !== undefined || isNear(app.web.url));
   return {
-    platforms: on, ...(address !== undefined && { address: grant ? plainAddress(address) : beginning(address) }), ...(app.web && (ask ? { answers: await answers(app.web.url, false) } : { notAsked: m.notAsked })), testDataOnly: app.test_only === true,
-    aiMaySee: m.sees[scope], ...(grant ? { since: grant.since } : { toAllow: m.toAllow(`${RUN} ai ${name}`) }),
+    platforms: on, ...(address !== undefined && { address: grant ? plainAddress(address) : beginning(address) }), ...(app.web && (ask ? { answers: await answers(grant ? app.web.url : onlyServer(app.web.url), false) } : { notAsked: m.notAsked })), testDataOnly: app.test_only === true,
+    aiMaySee: m.sees[scope], ...(grant?.env?.length && { mayType: grant.env }), ...(grant ? { since: grant.since } : { toAllow: m.toAllow(`${RUN} ai ${name}`) }),
   };
 }
 

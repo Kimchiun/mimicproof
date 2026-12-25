@@ -39,10 +39,10 @@ export class Project {
   get env(): Record<string, string> { return { USERPROFILE: this.home, HOME: this.home, LOCALAPPDATA: join(this.home, 'AppData', 'Local') }; }
 
   /** What the user does with "mimicproof ai". undefined turns it off. */
-  async let(app: string, scope: 'names' | 'text' | undefined): Promise<void> {
+  async let(app: string, scope: 'names' | 'text' | undefined, env: readonly string[] = []): Promise<void> {
     const before = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME };
     Object.assign(process.env, { USERPROFILE: this.home, HOME: this.home });
-    try { const c = await loadConfig(this.root); if (scope) await allow(c, app, c.apps[app]!.web!.url, scope); else await forbid(c, app); }
+    try { const c = await loadConfig(this.root); if (scope) await allow(c, app, c.apps[app]!.web!.url, scope, env); else await forbid(c, app); }
     finally { for (const [k, v] of Object.entries(before)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }
   /** Every line of what was written down for the user. */
@@ -95,8 +95,9 @@ export function browsersOf(pid: number): number[] {
   const out = process.platform === 'win32'
     ? execFileSync('powershell.exe', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "ParentProcessId=${pid}" | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.Name)" }`], { encoding: 'utf8' })
     : execFileSync('ps', ['-eo', 'pid=,ppid=,comm='], { encoding: 'utf8' });
+  // Windows may still list one for a while that has ended already.
   // The name may have spaces in it. On a Mac it is a whole path, such as /Applications/Google Chrome.app/Contents/MacOS/Google Chrome.
-  return out.split(/\r?\n/).flatMap((l) => { const [, own, parent, name] = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l) ?? []; return Number(parent) === pid && /chrom|headless/i.test(name!) ? [Number(own)] : []; });
+  return out.split(/\r?\n/).flatMap((l) => { const [, own, parent, name] = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l) ?? []; return Number(parent) === pid && /chrom|headless/i.test(name!) ? [Number(own)] : []; }).filter(alive);
 }
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
 export async function gone(pids: number[]): Promise<boolean> {
@@ -104,8 +105,7 @@ export async function gone(pids: number[]): Promise<boolean> {
   return false;
 }
 /** Ends the browser of a program, as a crash would. */
-export async function stopBrowsers(pid: number): Promise<void> {
-  const all = browsersOf(pid);
+export async function stopBrowsers(pid: number, /** Looking for them may take seconds on a busy computer, so do that before anything that has a time limit. */ all = browsersOf(pid)): Promise<void> {
   assert.equal(all.length, 1, 'one browser');
   for (const one of all) process.kill(one, 'SIGKILL');
   assert.ok(await gone(all));
