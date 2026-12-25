@@ -74,7 +74,7 @@
   'rules.same': '언제 돌려도 같은 규칙',
   'rules.same.what': '테스트를 돌리는 동안 AI를 부르지 않으며, API 키도 필요 없습니다.',
   'rules.secret': '비밀값은 출력에 나오지 않음',
-  'rules.secret.what': '비밀번호와 <code>env</code>에서 가져온 값은 메시지, 앱 로그, 화면 사진에서 가려집니다. 출력에는 이렇게만 나옵니다.',
+  'rules.secret.what': '테스트에 쓰는 비밀번호와 <code>env</code>에서 가져온 값은 메시지, 앱 로그, 화면 사진에서 가려집니다. 화면에 있는 다른 글자는 가려지지 않습니다. 비밀번호를 입력하면 출력에는 이렇게만 나옵니다.',
   'rules.local': '어디에도 보내지 않음',
   'rules.local.what': 'MimicProof는 여러분의 앱하고만 통신합니다.',
 

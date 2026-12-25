@@ -74,7 +74,7 @@
   'rules.same': '每次运行，规则都一样',
   'rules.same.what': '运行测试时不调用 AI，也不需要 API 密钥。',
   'rules.secret': '机密不会出现在输出里',
-  'rules.secret.what': '密码和来自 <code>env</code> 的值，在消息、应用日志和截图中都会被隐藏。输出里只会显示：',
+  'rules.secret.what': '测试使用的密码和来自 <code>env</code> 的值，在消息、应用日志和截图中都会被隐藏。屏幕上的其他文字不会被隐藏。输入密码时，输出里只会显示：',
   'rules.local': '不向任何地方发送数据',
   'rules.local.what': 'MimicProof 只和你的应用通信。',
 

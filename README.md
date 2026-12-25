@@ -47,7 +47,7 @@ And four rules it keeps:
 
 - **Same rules every run.** No AI is called while tests run, and no API key is needed.
 - **It does not guess.** If two elements match, the test fails and lists both.
-- **Secrets stay out of the output.** Passwords and values from `env` are hidden in messages, app logs and screenshots.
+- **Secrets stay out of the output.** The passwords that your tests use, and values from `env`, are hidden in messages, app logs and screenshots. Other text on the screen is not.
 - **Nothing is sent anywhere.** MimicProof talks to your app and to nothing else.
 
 ## What works today, and what does not
