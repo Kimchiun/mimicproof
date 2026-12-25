@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { StepFailure } from '../../src/core/engine.ts';
-import { onPhone, phone } from './device.ts';
+import { calm, onPhone, phone } from './device.ts';
 
 const p = phone();
 const holds = (s: { noted(): { what: string }[] }, field: string) => s.noted().findLast((n) => n.what.startsWith(`holds ${field} "`))?.what.slice(`holds ${field} "`.length, -1);
@@ -53,4 +53,26 @@ onPhone('Types into fields that scrolling brings up, on several lines and in Com
   await s.app.type({ field: 'Search' }, '바나나');
   await s.app.press('enter');
   assert.deepEqual(await s.hits(), ['search 바나나']);
+});
+
+onPhone('Types into the fields of a Compose app, which have the text only when the next frame is drawn', async () => {
+  const s = await p.lab('composeForm');
+  for (const text of ['kim@example.com', 'lee@example.com', 'park@example.com']) await s.app.type({ field: 'Email' }, text);
+  await s.app.clear({ field: 'Email' });
+  await s.app.type({ field: 'Email' }, 'choi@example.com');
+  await s.app.type({ field: 'Password' }, 'practice-1');
+  // The app keeps this one on another thread.
+  for (const text of ['Seoul', 'Busan', 'Jeju']) await s.app.type({ field: 'City' }, text);
+  await s.app.type({ field: 'Phone' }, '01012345678');
+  await s.app.tap({ text: 'Log in' });
+  assert.deepEqual([await s.hits(), calm(s.app.notes)], [['login choi@example.com 10'], []]);
+  await s.app.type({ field: 'Code' }, '12345');
+  await assert.rejects(s.app.tap({ text: 'Log in' }), (e) => e instanceof StepFailure && e.condition === 'typed' && /"123"/.test(e.message));
+});
+
+onPhone('Goes on when the field is gone as soon as the code in it is complete', async () => {
+  const s = await p.lab('code');
+  await s.app.type({ role: 'textbox' }, '1234');
+  await s.app.tap({ text: 'Pay' });
+  assert.deepEqual([await s.hits(), holds(s, 'Code'), s.app.notes], [['pay'], '1234', []]);
 });

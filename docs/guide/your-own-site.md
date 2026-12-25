@@ -167,7 +167,7 @@ steps:
 | What you want | How to write it |
 |---|---|
 | Press OK | `dialog: { text: Delete this order?, answer: accept }` |
-| Press Cancel | `dialog: { text: Delete this order?, answer: dismiss }` |
+| Press Cancel | `dialog: { text: Delete this order?, answer: dismiss }`. Then check that the order is still there |
 | Press OK, whatever the question is | `dialog: accept` |
 | Check a message that only has an OK button | `dialog: { text: Saved }` |
 
@@ -196,6 +196,7 @@ This counts for every test of this app, so the tests need no step for it. When s
 
 - **Write the whole text**, as in a test. `Special offer` does not find "Special offer: 20% off".
 - **If a test has failed because of the window, copy the line from its report.** It is under **It only comes up sometimes**. It also works if the button is only an × or a picture, as in `tap: "×"` or `tap: { role: button, name: Close }`.
+- **The window is closed before your step if the page has the same words as the window**, such as a second "OK". So your steps are for the page. If only the window has them, or your test has just checked the text of the window, it stays open for your step.
 - **Find out first what the button does.** Close only closes the window, but Accept or OK may change something in the app. The report reminds you of that.
 - **Never list an error message or a question of the app**, such as "Your card was refused". It would be closed, too, and the test could pass although something went wrong.
 - **A window inside an iframe** cannot be closed. The result then says `In the way: <iframe>`. Ask a developer to turn it off on the test server.
@@ -236,7 +237,7 @@ MimicProof cannot read a code from a text message, an email or an app, and it do
 
 ### Did it really save?
 
-"Saved" on the screen does not prove that the server kept it. Open the page again and look. Save **two different values**, one after the other. With only one, the test can pass even when saving is broken, because yesterday's run left the same value there. MimicProof does not warn you about this yet.
+"Saved" on the screen does not prove that the server kept it. Open the page again and look. Save **two different values**, one after the other. With only one, the test can pass even when saving is broken, because yesterday's run left the same value there. If MimicProof saw that value on a screen before the test typed it, it warns you with [a note](when-a-test-fails.md#a-pass-can-have-notes-too). For typed text, it also shows the lines to add, or an example. It cannot do that if the test never opens such a screen.
 
 **Open the page again before you check each value, the first one too.** On the page where you tapped Save, the field can still show what you typed, even if nothing was saved. A value that the app refuses, for example with "This name is already taken", does not count as one of the two.
 
@@ -319,8 +320,8 @@ steps:
 
 Some apps show a checkbox as ticked at once, and take that back when the server turns it down. Others empty a field that should have kept its text. If you check `checked` or `value` right after the tap or the typing, MimicProof looks once more before the step passes:
 
-- **It watches for half a second after the tap or the typing.** If the app has sent something to the server, it also waits for the answer, at most until the time limit, or until the app says something new, such as "Saved". A message like that may be gone soon, and the next step may need it. If there is still no answer by then, the test passes with [a note](when-a-test-fails.md#a-pass-can-have-notes-too) that ends with `What the answer changes was not seen`.
-- **If the app has changed it back by then, the test fails**, and the report says so.
+- **It watches for half a second after the tap or the typing.** If the app has sent something to the server, it also waits for the answer, at most until the time limit, or until the app says something new, such as "Saved". A message like that may be gone soon, and the next step may need it. If no other action comes after the check, MimicProof waits at the end of the test for the answer that is still missing, once for all checks, and looks again. If it still does not come, or if there was another action, such as a tap or `open`, the test passes with [a note](when-a-test-fails.md#a-pass-can-have-notes-too) that ends with `What the answer changes was not seen`. Waiting at the end takes up to 10 seconds. If the app changes the screen once the answer is there, for example to an error or another page, another note says so, unless a short message such as "Saved" comes up. You also get a note if the app takes a field away or puts a window over it after its `value` was as expected. In both cases, add a check at the end for something that is not there before the answer, and the note is gone.
+- **If the app has changed it back by then, or there is nothing left on the screen, the test fails**, and the report says so.
 - **If other text on the screen is gone as well, the test passes with a note.** The app may have moved on, for example to the next question of a quiz, where nothing is chosen yet. Then check the text of the new screen instead, and the note is gone. If a new message says that the app could not save, the test still fails. MimicProof knows such messages in English and Korean.
 - **If the app changes it back later than that, and not because of an answer from the server, the test passes.** To be sure that a setting was kept, [open the page again](#did-it-really-save) and check it there.
 
@@ -352,7 +353,7 @@ This passes if "1 item left" was on the screen right before the tap, and is stil
 - **It also passes if the button does nothing at all.** The report reminds you of that at this step. So do not use it after saving or deleting, and have another test that adds a real entry.
 - **Write it after the tap that should change nothing.** It compares the screen with the one right before the last action. If there was none since the app was opened, the test stops.
 - It takes the same words as `visible`, such as `still: { text: Waiting, row: Apple }`. Put other checks in steps of their own. Several checks after one tap are fine.
-- **After `answer: dismiss`, use it for what must not be deleted**, as in `still: Order 1042`. With `visible`, the test looks right away and passes without a note, even if the app deletes the order a moment after Cancel.
+- **After `answer: dismiss`, `visible` is enough**, as in `visible: Order 1042`. MimicProof watches the order for one second there, too, so the test fails if the app deletes it a moment after Cancel.
 
 ### Notes after `notVisible`
 

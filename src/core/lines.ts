@@ -1,4 +1,4 @@
-import { DATE, ENDING, saysDone, saysFailed, ties } from '../i18n/ko.ts';
+import { DATE, ENDING, asksToLeave, saysAtIt, saysDone, saysFailed, saysNever, saysWrong, ties, withoutNone } from '../i18n/ko.ts';
 import { plain, reads } from './alike.ts';
 import { ROW } from './rows.ts';
 import type { Snapshot, UiNode } from './types.ts';
@@ -52,8 +52,10 @@ const lowOf = (raw: string): string => {
 /** The pieces between buttons, fields and line breaks. "Visible" also holds if it equals one whole piece. */
 export const chunksOf = (raw: string): string[] => raw.replace(/\u0001[^\u0004]*\u0004/g, '\n').split('\n').map((s) => plain(s.replace(/\u0002/g, ''))).filter(Boolean);
 
-/** Whether a message says these words and nothing more. A full stop says nothing. A picture may, such as a trash can. */
-export const only = (message: string, words: string): boolean => { const all = low(message), want = low(words); return !!want && all.includes(want) && !/[^\p{P}\s]/u.test(all.replace(want, () => '')); };
+/** What says something: letters, numbers, and the few signs that mean removed or done. A warning sign or a full stop says nothing about that. */
+const saying = /[\p{L}\p{N}🗑🚮✓✔☑✅]/u;
+/** Whether a message says these words and nothing more. */
+export const only = (message: string, words: string): boolean => { const all = low(message), want = low(words); return !!want && all.includes(want) && !saying.test(all.replace(want, () => '')); };
 
 /** alone: it stands on its own. word: it is only there as words of a longer text. */
 export function whereIn(raw: string, words: string): 'alone' | 'word' | 'none' {
@@ -97,6 +99,11 @@ export function whereIn(raw: string, words: string): 'alone' | 'word' | 'none' {
 }
 
 const GAP = '[\\u0002\\s]*', MONTH = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?', DAY = '\\d{1,2}(?:st|nd|rd|th)?';
+/** Whether the words stand on their own and are no part of a message: "<b>Milk</b> was saved" is a sentence about milk, and "<b>Milk</b> <small>just now</small>" is not. */
+export function isOwn(raw: string, words: string): boolean {
+  const flat = raw.toLowerCase(), want = low(words), at = flat.indexOf(want);
+  return whereIn(raw, words) === 'alone' && (at < 0 || !letter.test(raw.slice(at + want.length).split(/[\u0001\n]/)[0]!.replace(/^\u0002/, '').replace(/\u0002[^\u0002]*(?:\u0002|$)/g, '')));
+}
 /** Dates, times, page numbers such as 1/3, and the numbers of a list. */
 const CLOCK = new RegExp([
   `\\d{4}${GAP}[./-]${GAP}\\d{1,2}(?:${GAP}[./-]${GAP}\\d{1,2})?\\.?`, `\\d{1,2}${GAP}[./-]${GAP}\\d{1,2}${GAP}[./-]${GAP}\\d{2,4}\\.?`, `\\d{1,2}${GAP}:${GAP}\\d{2}(?:${GAP}:${GAP}\\d{2})?`, DATE(GAP),
@@ -261,7 +268,7 @@ export type Came = 'message' | 'row' | 'part' | 'line';
  * How the checked elements (nodes) came up on a screen that had the lines of then before, and the lines that came up in one box with them: "Added", the product, its price and "View cart".
  * The box is the largest one around them without any line of then. A message goes away as a whole. A row or a part that was added to the page has to stay, such as a comment that was just posted.
  */
-export function cameWith(snap: Snapshot, nodes: readonly UiNode[], then: readonly string[]): { lines: string[]; as: Came } {
+export function cameWith(snap: Snapshot, nodes: readonly UiNode[], then: readonly string[]): { lines: string[]; as: Came; /** It is one of a list, or the first one, whatever else has changed with it. */ listed: boolean; /** How many pictures there are outside of the box. */ pictures: number; /** The ids of everything around the elements, themselves included. */ within: string[] } {
   const lines = linesOf(snap), outer = around(snap, lines), own = around(snap, nodes.map((node) => ({ node, raw: '' }))), had = new Map<string, number>(), same = new Map<string, number[]>();
   for (const t of bare(then)) had.set(keyOf(t), (had.get(keyOf(t)) ?? 0) + 1);
   lines.forEach((l, i) => { for (const t of bare([l.raw])) same.set(keyOf(t), [...(same.get(keyOf(t)) ?? []), i]); });
@@ -274,6 +281,8 @@ export function cameWith(snap: Snapshot, nodes: readonly UiNode[], then: readonl
   const inside = Map.groupBy(snap.nodes, (n) => n.parent), roles = (id: string) => String((inside.get(id) ?? []).map((n) => n.role));
   /** The row of a table is only a box of cells, and so are the rows of many lists. Then a row right next to it has the same cells. A picture and one text are no cells: a message often looks like the boxes around it. */
   const cells = (id: string) => (inside.get(id) ?? []).filter((n) => n.text && n.role !== 'image').length > 1 && joins(id, (n) => roles(n.id) === roles(id));
+  /** The app says that it is a row, puts it into a list, or gives it the same classes as the box next to it. A row may have one text only, and so may a message, so there have to be two of the same kind before that counts as a list. */
+  const listed = (n: UiNode) => ROW.has(n.role) || n.row === true || all.get(n.parent ?? '')?.role === 'list', twins = (id: string) => { const { parent, kind } = all.get(id)!; return kind?.includes(' ') ? (inside.get(parent) ?? []).filter((n) => n.id !== id && old.has(n.id) && n.kind === kind).length : 0; };
   /** Whether it floats above something else. Lists that position every row look like they float too, and so does an app that is drawn in one box as large as the screen. */
   const floating = (id: string) => all.get(id)!.float !== undefined && !joins(id, (n) => n.float === 'placed') && outer.some((ids) => !ids.includes(id));
   /** The largest new box around it that is a message, or that came up inside a window or next to other messages. */
@@ -282,7 +291,27 @@ export function cameWith(snap: Snapshot, nodes: readonly UiNode[], then: readonl
   const box = lines.filter((_, i) => outer[i]!.some((id) => boxes.has(id))).map((l) => l.raw);
   // "Milk deleted [Undo]" takes the place of a row and goes away after a while. A comment or a cart is added, and what was there stays.
   const added = compare(then, lines.map((l) => l.raw)).lost === 0;
-  return { lines: box, as: floats ? 'message' : added && [...boxes].some((id) => joins(id, (n) => ROW.has(n.role)) || cells(id)) ? 'row' : added && newsIn(then, box).filter((raw) => !CROSS.test(raw)).length > 1 ? 'part' : 'line' };
+  return { lines: box, as: floats ? 'message' : added && [...boxes].some((id) => joins(id, listed) || cells(id) || twins(id) > 1) ? 'row' : added && newsIn(then, box).filter((raw) => !CROSS.test(raw)).length > 1 ? 'part' : 'line',
+    listed: !floats && (own.some((ids) => ids.slice(0, ids.findLastIndex((id) => boxes.has(id)) + 1).some((id) => listed(all.get(id)!))) || [...boxes].some((id) => cells(id) || twins(id) > 0)),
+    pictures: picturesIn(snap, boxes), within: own.flat() };
+}
+/** Whether a list around something may still have it out of view. within: the ids of what was around it. */
+export const mayRoll = (snap: Snapshot, within: readonly string[] = []): boolean => snap.nodes.some((n) => n.more && within.includes(n.id));
+/** How many pictures can be seen, apart from those in the boxes. */
+export function picturesIn(snap: Snapshot, boxes: ReadonlySet<string> = new Set()): number {
+  const up = new Map(snap.nodes.map((n) => [n.id, n.parent])), within = (id: string | undefined): boolean => id !== undefined && (boxes.has(id) || within(up.get(id)));
+  return snap.nodes.filter((n) => n.role === 'image' && n.visible && !within(n.id)).length;
+}
+/**
+ * What has changed since a box went away. all: the lines that were there. rest: the same without those in the box. then: the lines from before the box came up. ticks: whether a line has a time that goes on by itself.
+ * news: something has come up that was not there before, so the app has moved on. What is left of the box is no news. same: the screen is what it was before the box came up.
+ */
+export function without(all: readonly string[], rest: readonly string[], then: readonly string[], now: readonly string[], ticks: (text: string) => boolean): { news: boolean; same: boolean } {
+  const plainOf = (raws: readonly string[]) => raws.map(textOf).filter(Boolean), minus = (a: readonly string[], b: readonly string[]) => { const left = [...b]; return a.filter((t) => { const i = left.indexOf(t); if (i >= 0) left.splice(i, 1); return i < 0; }); };
+  const [old, before, here] = [plainOf(rest), new Set(plainOf(then)), plainOf(now)], gone = minus(old, here), fresh = minus(here, plainOf(all)), left = minus(here, old).some((t) => !before.has(t) && !fresh.includes(t));
+  // "3 comments" has become "2 comments" again. A number that was not there before the tap is news.
+  const goesOn = (t: string, others: readonly string[]) => ticks(t) && others.some((o) => sameLine(o, t)), news = fresh.some((t) => !before.has(t) && !goesOn(t, gone));
+  return { news, same: !news && !left && gone.every((t) => !before.has(t) || goesOn(t, fresh)) };
 }
 /** Whether the checked elements (nodes) are in a row of a list or a table. */
 export function inRow(snap: Snapshot, nodes: readonly UiNode[]): boolean {
@@ -381,7 +410,21 @@ export function replaced(nodes: readonly UiNode[], raws: readonly string[], now:
 const REMOVED = /^\s+(?:(?:(?:was|were|is|are|(?:has|have|had)(?:\s+been)?)\s+)?(?:(?:now|just|successfully|permanently)\s+)?(?:removed|deleted|cleared|archived|dismissed|discarded|cancell?ed|moved|taken|hidden|closed|left|gone)|(?:is|are)\s+no\s+longer)(?!\p{L})/iu, NOT_REMOVED = /\b(?:not|fail\w*|errors?|wrong|still|again|unable|cannot)\b|n['’]t\b|\?/i;
 const REFUSED = /\b(?:(?:could|can|did|was|were)(?:\s+not|n['’]t)|cannot|unable\s+to|failed\s+to)\s+(?:be\s+)?(?:sav|updat|chang|appl|send|sent|submit|connect)\p{L}*|\b(?:saving|save|update|change|request|connection)\s+failed\b/iu;
 /** Whether a message says that the app could not save: "저장하지 못했습니다", "Could not save. Try again?". Not a question of a survey such as "Were you unable to change your plans?". */
-export const saysRefused = (text: string): boolean => (text.match(/[^.!?。\n]+[.!?。]?/gu) ?? []).some((s) => !s.endsWith('?') && (REFUSED.test(s) || saysFailed(s)));
+export const saysRefused = (text: string): boolean => (withoutNone(text.replace(NONE, ' ')).match(/[^.!?。\n]+[.!?。]?/gu) ?? []).some((s) => !s.endsWith('?') && (REFUSED.test(s) || saysFailed(s)));
+/** Whether a message says that the app is saving or has saved: "저장 중", "모두 저장됨", "Saved". Not "Not saved" or "Not connected". */
+export const saysDoing = (text: string): boolean => !saysRefused(text) && !/\b(?:not|never|nothing|no\s+longer)\b|n['’]t\b/i.test(text) && (/\b(?:sav(?:ing|ed)|updat(?:ing|ed)|appl(?:ying|ied)|sending|sent|submitted|(?:re)?connected)\b/i.test(text) || saysAtIt(text));
+/** What can never be changed, or not at some time. What cannot be saved is no rule, whenever it is: "You cannot save while you are offline". */
+const NEVER = /\bcan(?:not|\s+not|n['’]t)\s+(?:be\s+)?(?:chang|updat)/i, WHEN = /\b(?:after|once|while|until|later|if|when)\b|\bbe\s+(?:chang|updat)ed\b(?!\s+(?:right\s+now|now|at\s+th|currently))/i;
+/** Whether a message only tells such a rule: "제출하면 수정할 수 없습니다", "It cannot be changed after you order". It is no error, and apps ask it before they go on. */
+export const saysRule = (text: string): boolean => (text.match(/[^.!?。\n]+[.!?。]?/gu) ?? []).every((s) => !(REFUSED.test(s) || saysFailed(s)) || NEVER.test(s) && WHEN.test(s) || saysNever(s));
+/** Whether an app asks if the user wants to go on without saving: "Your changes were not saved. Leave anyway?". Nothing went wrong then, unless it says that it could not save. */
+export const saysLeave = (text: string): boolean => (/\b(?:leave|discard|exit|quit|close|without\s+saving)\b[^.!?]{0,80}\?/i.test(text) || asksToLeave(text)) && !/\b(?:could|can|did)(?:\s+not|n['’]t)|\bcannot|\bunable|\bfailed/i.test(text) && !saysWrong(text);
+/** The Japanese and Chinese words mean: error, failed, cannot. */
+const TROUBLE = /\b(?:errors?|fail(?:ed|ure|s)?|unable|cannot|invalid|den(?:y|ied)|declined|rejected|refused|wrong)\b|\b(?:could|can|did|was|were)(?:\s+not\b|n['’]t\b)|\u30a8\u30e9\u30fc|\u5931\u6557|\u3067\u304d\u307e\u305b\u3093|\u9519\u8bef|\u932f\u8aa4|\u5931\u8d25|\u5931\u6557|\u65e0\u6cd5|\u7121\u6cd5/iu;
+/** Whether a message tells about something that went wrong, whatever it was. */
+export const saysTrouble = (text: string): boolean => { const rest = withoutNone(text.replace(NONE, ' ')); return TROUBLE.test(rest) || saysWrong(rest) || saysRefused(rest); };
+/** A report such as "10 sent, 0 failed" says that nothing went wrong. */
+const NONE = /(?<![\d.,])(?:0|no)\s{1,3}(?:errors?|failures?|failed)\b|\b(?:errors?|failures?|failed)\s{0,3}[:=]?\s{0,3}0(?![\d.,]*\d|\p{L}|\s{0,3}(?:s|sec|min|hour|day)[a-z]*\b)/giu;
 const saysRemoved = (rest: string): boolean => (REMOVED.test(rest) && !NOT_REMOVED.test(rest)) || (/^\s/.test(rest) && saysDone(rest));
 /**
  * Finds the element in a line that has the words. whole means that the element has nothing but the words. A sentence such as "<b>Apple</b> was removed",

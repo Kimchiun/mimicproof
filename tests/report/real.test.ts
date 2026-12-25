@@ -38,6 +38,8 @@ const PAGES: Record<string, string> = {
   refuses: `${head}<h1>Log in</h1><button id=b>Enter</button><p id=o></p><script>b.onclick=async()=>{const r=await fetch('/api/login',{method:'POST'});o.textContent='No entry '+r.status}</script>`,
   color: save(`<label>Color <select><option>Green<option>Purple</select></label><script>b.onclick=()=>{}</script>`),
   field: save(`<label>Title <input id=p></label><script>b.onclick=()=>{o.textContent='Back to the list'}</script>`),
+  // The comment comes up at once, and goes away again without a word when the list comes from the server.
+  posts: save(`<ul id=l><li>First</li><li>Second</li></ul><label>Comment <input id=p></label><script>b.onclick=()=>{const e=document.createElement('li');e.textContent=p.value;p.value='';l.append(e);fetch('/posts').then(()=>setTimeout(()=>e.remove(),400))}</script>`),
   todo: save(`<label>Task <input id=p></label><script>b.onclick=()=>{p.value=''}</script>`),
   behind: save(`<p>ID card</p><div id=m style="display:none;position:fixed;inset:0;background:#fff"><h2>New customer</h2><button>Close</button></div><script>b.onclick=()=>{m.style.display='block'}</script>`),
 };
@@ -45,6 +47,7 @@ const FILES: Record<string, [string, ...string[]]> = {
   confirm: ['confirm', 'dialog: { text: Really empty it?, answer: dismiss }', 'tap: Save', 'expect: { visible: Saved }'], asks: ['asks', 'tap: Save', 'expect: { visible: Saved }'], last: ['asks', 'expect: { visible: Shop }', 'tap: Save'], other: ['asks', 'tap: Save', 'dialog: { text: Really delete?, answer: accept }'], silent: ['confirm', 'dialog: { text: Really empty it?, answer: dismiss }', 'tap: Save', 'dialog: { text: Really save?, answer: accept }'], answered: ['asks', 'tap: Save', 'dialog: { text: Really save?, answer: accept }', 'expect: { visible: Saved }'], alert: ['alert', 'tap: Save', 'expect: { visible: Shop }', 'expect: { notVisible: Could not save }'],
   cookies: ['cookies', 'tap: Save'], veil: ['veil', 'tap: Save'], api: ['api', 'tap: Save', 'expect: { visible: Saved }'], failed: ['failed', 'tap: Save', 'expect: { visible: Saved }'], said: ['said', 'tap: Save', 'expect: { visible: Saved }'], tips: ['tips', 'tap: Save', 'expect: { visible: Saved }'], gone: ['gone', 'tap: Save', 'expect: { visible: Saved }'], toast: ['toast', 'tap: Save', 'expect: { visible: Order saved }'], thrown: ['thrown', 'tap: Save', 'expect: { visible: Saved }'], background: ['background', 'tap: Save', 'expect: { visible: Saved }'],
   refuses: ['refuses', 'tap: Enter', 'expect: { visible: No entry 401 }'], color: ['color', 'tap: Save', 'expect: { visible: Purple }'], next: ['field', 'tap: Save', 'tap: Saved'], field: ['field', 'type: { into: Title, text: Spring }', 'tap: Save', 'expect: { visible: Spring }'],
+  posts: ['posts', 'type: { into: Comment, text: Nice post }', 'tap: Save', 'expect: { visible: Nice post }', 'expect: { notVisible: Error }'],
   todo: ['todo', 'type: { into: Task, text: Milk }', 'tap: Save', 'expect: { visible: Milk }'], behind: ['behind', 'tap: Save', 'expect: { visible: New customer }', 'tap: ID cards'], broken: ['broken', 'tap: Save'],
   ticks: ['ticks', 'tap: Save', 'expect: { visible: Saved }'], windows: ['windows', 'tap: Save', 'expect: { visible: Saved }'], windowTap: ['windows', 'tap: Save', 'tap: Agree'],
 };
@@ -103,6 +106,7 @@ for (const [name, what, next] of [
   ...['ticks', 'windows'].map((name) => [name, /^"Saved" was not on the screen\. Tapping "Save" \(button\) opened a new window\. What is in a new window cannot be handled yet\.$/, new RegExp(`Is "Saved" in the new window, or does it only come up once something is done in there\\? Yes Take this step out of the test: line 6 of tests/${name}\\.yaml\\. No, or not sure Send this file to a developer`)] as [string, RegExp, RegExp]),
   ['windowTap', /^Could not tap "Agree"\. .*Tapping "Save" \(button\) opened a new window\./, /^What to do next Is "Agree" in the new window, .* Yes Take this step out of the test: line 6 of tests\/windowTap\.yaml\./],
   ['alert', /^"Could not save" should not come up, but the app showed it in a dialog\.$/, /Should the app say "Could not save" at this point\?/],
+  ['posts', /^The new row with "Nice post" came up in the list and went away again\. What was typed has not come up anywhere else\.$/, /Should the row with "Nice post" stay in the list\? Yes, or not sure Send this file to a developer.* No If it should come up and go away again, add this step right before this check: - expect: \{ notVisible: Nice post \}/],
   ['cookies', /^Could not tap "Save"\. "We use cookies\. Please agree\. Agree" was in the way\.$/, /Does the test have to close it first.*right before line 5 of tests\/cookies\.yaml: - tap: Agree It only comes up sometimes .* mimicproof\.config\.yaml, in a list named popups under "cookies"\. .*: - \{ visible: "We use cookies\. Please agree\.", tap: Agree \}/],
   ['veil', /^Could not tap "Save"\. "Loading" was in the way\.$/, /waits up to 30 seconds\. Does it pass\?.*npx mimicproof test tests\/veil\.yaml --timeout 30000$/],
   ['api', /The server answered with an error \(500\): POST \/api\/save\.$/, /^What to do next Send this file to a developer\. npx/],
@@ -129,7 +133,7 @@ test('A test that checks that the server refuses something passes without a note
   assert.equal(code, 1);
   assert.equal(cards.refuses, undefined);
   assert.equal(cards.answered, undefined);
-  assert.match(out, /27 tests: 2 passed, 25 failed\s*$/m);
+  assert.match(out, /28 tests: 2 passed, 26 failed\s*$/m);
   assert.doesNotMatch(words(html.slice(html.indexOf('class="passes'))), /error|unconfirmed/i);
 });
 

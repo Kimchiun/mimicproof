@@ -110,6 +110,7 @@ async function run(files: string[], asked: Platform[] | undefined, config: Confi
   // The part that decides what an AI tool may read is only loaded for one.
   const guard = forPeople() ? undefined : new (await import('./ai/output.ts')).Guard(config, secrets);
   let failed = 0, blocked = 0, noted = 0;
+  const todo = { app: 0, test: 0 };
   for (const platform of PLATFORMS) {
     const here = flows.filter((f) => f.on.includes(platform));
     if (!here.length) continue;
@@ -121,7 +122,7 @@ async function run(files: string[], asked: Platform[] | undefined, config: Confi
         const r = await runSteps(f.name, f.steps, config.apps[f.app]!, tell.driver, { timeoutMs, outDir: resolve(config.root, OUTPUT_DIR), secrets: tell.secrets, forAi: tell.forAi, onStep: (s, blocked) => { tell.step(s, blocked); } });
         ran.push({ name: f.name, file: f.file, app: f.app, address, platform, steps: f.steps, result: r });
         const remarks = tell.end(r, [...(r.againMs >= 1_000 ? [m.again((r.againMs / 1000).toFixed(1))] : []), ...(r.watchedMs >= 1_000 ? [m.watched((r.watchedMs / 1000).toFixed(1))] : [])]);
-        if (r.status === 'passed' && remarks) noted++;
+        if (r.status === 'passed' && remarks) if (remarks === 'note') noted++; else todo[remarks]++;
         if (r.status !== 'passed') {
           if (r.status === 'failed') failed++; else blocked++;
           if (r.screenshot) console.log(`  ${m.screenshot} ${relative(process.cwd(), r.screenshot)}`);
@@ -130,7 +131,7 @@ async function run(files: string[], asked: Platform[] | undefined, config: Confi
     } finally { await driver.close(); }
   }
   const total = flows.reduce((n, f) => n + f.on.length, 0) + skipped.length, passed = total - failed - blocked - skipped.length;
-  console.log(`\n${m.summary({ total, passed, noted, failed, blocked, skipped })}`);
+  console.log(`\n${m.summary({ total, passed, noted, todo, failed, blocked, skipped })}`);
   const options = [...(asked ? ['--platform', asked.join(',')] : []), ...(['timeout', 'device', 'lang'] as const).flatMap((k) => (values[k] === undefined ? [] : [`--${k}`, values[k]])), ...(values.headed ? ['--headed'] : [])];
   await save({ started, ms: Date.now() - started.getTime(), version: version(), ran, skipped: broken, cwd: process.cwd(), root: config.root, options }, values.junit, guard?.withheld);
   return failed ? 1 : blocked || skipped.length ? 2 : 0;
@@ -144,11 +145,11 @@ function forAPerson(driver: Driver, secrets: readonly string[]): Teller {
     step: (s, blocked) => { console.log(`  ${s.error === undefined ? m.passed : blocked ? m.stopped : m.failed}  ${s.title} (${s.ms}ms)${(s.closed ?? []).map((c) => `\n        ${c}`).join('')}${s.error === undefined ? '' : `\n\n${[s.error, ...(s.file && s.line ? [m.stepAt(`${relative(process.cwd(), s.file)}:${s.line}`)] : [])].join('\n').replace(/^/gm, '    ')}\n`}`); },
     end: (r, times) => {
       for (const f of r.flaws) console.log(`\n  ${m.failed}  ${f.replace(/\n/g, '\n        ')}\n`);
-      for (const n of r.notes) console.log(`  ${m.note}  ${n}`);
+      for (const n of r.notes) console.log(`  ${m.note}  ${n.replace(/\n/g, '\n        ')}`);
       for (const t of times) console.log(`  ${m.info}  ${t}`);
       if (r.status === 'passed' && r.events.length) console.log(`  ${m.note}  ${m.passedWithErrors}`);
       for (const e of r.events.slice(-5)) console.log(`  ${m.log}  [${e.source}] ${e.message}`);
-      return r.notes.length > 0 || r.events.length > 0;
+      return (['app', 'test'] as const).find((f) => r.tasks.some((t) => t.for === f && t.note !== undefined)) ?? (r.notes.length > 0 || r.events.length > 0 ? 'note' : undefined);
     },
   };
 }
@@ -173,4 +174,9 @@ async function load(file: string, part?: (source: string) => string): Promise<Co
   return [parseFlow(part ? part(source) : source, { file, env: process.env, include: (p, from) => read(resolve(dirname(from), p)) }, part && ['look'])];
 }
 
-main().then((code) => { process.exitCode = code; }, (e: Error) => { console.error(e.message); process.exitCode = 2; });
+/** The program ends by itself once nothing is left to do. A browser that has hung while it started would keep it alive for 30 seconds more. */
+const END_MS = 2_000;
+main().then((code) => { process.exitCode = code; }, (e: Error) => { console.error(e.message); process.exitCode = 2; }).finally(() => {
+  // Whoever reads the output may be slow, such as a person with a pager.
+  setInterval(() => { if (!process.stdout.writableLength && !process.stderr.writableLength) process.exit(); }, END_MS).unref();
+});

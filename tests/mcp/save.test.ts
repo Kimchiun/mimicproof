@@ -11,28 +11,35 @@ import { forPeople } from '../people.ts';
 const shop = await startShop(0), env = { SHOP_PASSWORD: 'shop-pass-1', DOOR_PIN: 'door-4711' };
 /** How often each page was opened. */
 const seen = new Map<string, number>();
-const small = await site((path) => {
+const small = await site((path, _q, r) => {
   const n = (seen.get(path) ?? 0) + 1;
   seen.set(path, n);
   // An app that only works for the first visitor, and one that breaks for the third.
   if (path === '/once') return n > 1 ? '<h1>Sold out</h1>' : '<h1>Tickets</h1><p>One left</p>';
   if (path === '/twice') return `<h1>Desk</h1>${n > 2 ? '' : '<button onclick="this.after(\'Booked\')">Book</button>'}`;
+  // On the third visit, the second box is off, and the server refuses the first one.
+  if (path === '/third') return `<h1>Settings</h1><label><input type="checkbox" id="c" onclick="t.textContent='Saved';fetch('${n > 2 ? '/refuse' : '/list'}',{method:'POST'}).then((r)=>{if(!r.ok)c.checked=false})"> News</label><label><input type="checkbox" ${n > 2 ? '' : 'checked'}> Mail</label><p id="t"></p>`;
+  // The server refuses the choice after the app has already said that it is saved. A tap waits for two seconds, and the end of the test for 1.5 more. So this leaves time for the checks, also on a busy computer.
+  if (path === '/refuse') { setTimeout(() => { r.statusCode = 500; r.end(); }, 2_800); return undefined; }
+  if (path === '/late') return `<h1>Settings</h1><label><input type="checkbox" id="c" onclick="t.textContent='Saved';fetch('/refuse',{method:'POST'}).then(()=>c.checked=false)"> News</label><p id="t"></p>`;
   return '<h1>List</h1><p>Apple</p><button onclick="this.after(document.createElement(\'hr\'))">Nothing</button><button onclick="document.querySelector(\'p\').remove()">Remove</button><input aria-label=Name>';
 });
 let p: Project, t: Tool;
 before(async () => {
   const at = (path: string) => ({ url: small.url + path });
-  p = await Project.create({ 'mimicproof.config.yaml': configFor({ shop: { url: shop.url }, list: at('list'), once: at('once'), twice: at('twice') }, 'timeoutMs: 1500\n'), 'login.yaml': await readFile('examples/flows/login.yaml', 'utf8'), 'other.yaml': 'services:\n  web: {}\n' });
+  p = await Project.create({ 'mimicproof.config.yaml': configFor({ shop: { url: shop.url }, list: at('list'), once: at('once'), twice: at('twice'), late: at('late'), third: at('third') }, 'timeoutMs: 1500\n'), 'login.yaml': await readFile('examples/flows/login.yaml', 'utf8'), 'other.yaml': 'services:\n  web: {}\n' });
   t = await connect(p, { env });
   // There is one answer for each app.
-  for (const app of ['shop', 'list', 'once', 'twice']) await p.let(app, 'names');
+  for (const app of ['shop', 'list', 'once', 'twice', 'late', 'third']) await p.let(app, 'names');
 });
 after(async () => { await t.close(); await Promise.all([shop.close(), small.close()]); await p.remove(); });
+/** Without the check, a browser that does not open shows up as a refused step later on, and the reason is lost. */
+const open = async (app: string) => { const r = await t.call('open_app', { app }); assert.equal(r.own.result, 'opened', r.text); };
 const step = (s: string) => t.call('do_step', { step: s }), save = (file: string, more = {}) => t.call('save_test', { file, name: 'A test', ...more }), why = (r: Said) => { assert.equal(r.error, true, r.text); return r.own.why as string; };
 const cli = (...args: string[]) => new Promise<{ code: number; out: string }>((done) => { execFile(process.execPath, [resolve('src/cli.ts'), ...args], { cwd: p.root, encoding: 'utf8', env: { ...forPeople(), ...p.env, ...env } }, (e, out, err) => { done({ code: typeof e?.code === 'number' ? e.code : 0, out: out + err }); }); });
 
 test('A draft becomes a test that the command runs as well', async () => {
-  await t.call('open_app', { app: 'shop' });
+  await open('shop');
   assert.equal((await step('use: login.yaml')).own.result, 'done');
   await step('- expect: { visible: Products }\n- tap: Banana\n- expect: { visible: Order }');
   const progress: string[] = [], saved = await t.call('save_test', { file: 'tests/shop/banana.yaml', name: 'Kim: "A banana" \\ #1' }, { onprogress: (n) => { progress.push(`${n.progress}/${n.total} ${n.message}`); } });
@@ -51,7 +58,7 @@ test('A draft becomes a test that the command runs as well', async () => {
 });
 
 test('A test that ends with a check that nothing changes is proven with something that was not there before', async () => {
-  await t.call('open_app', { app: 'list' });
+  await open('list');
   // Without an action there is nothing to compare with.
   assert.match((await step('expect: { still: Apple }')).own.why as string, /Since the app was opened, there has been none/);
   await step('tap: Nothing');
@@ -68,8 +75,31 @@ test('A test that ends with a check that nothing changes is proven with somethin
   assert.deepEqual([gone.own.tests[0].result, gone.own.tests[0].at, gone.own.tests[0].step], ['failed', 'still-gone.yaml, line 6', 'Check Apple: still there'], gone.text);
 });
 
+test('Names the check that the answer of the server has shown to be wrong, although a later one was fine', async () => {
+  await p.write('late.yaml', 'name: Late\napp: late\nsteps:\n  - open: { reset: true }\n  - tap: News\n  - expect: { visible: { role: checkbox, name: News }, checked: true }\n  - expect: { visible: Saved }\n');
+  const r = await t.call('run_tests', { files: ['late.yaml'] }), one = r.own.tests[0];
+  assert.deepEqual([one.result, one.at], ['failed', 'late.yaml, line 6'], r.text);
+  assert.match(one.step, /^Check checkbox News/);
+  assert.match(one.why, /changed it back/);
+  assert.match(one.next, /^The app/);
+  // The same when it is saved.
+  await open('late');
+  const done = await step('- tap: News\n- expect: { visible: { role: checkbox, name: News }, checked: true }\n- expect: { visible: Saved }');
+  assert.equal(done.own.result, 'done', done.text);
+  const saved = await save('late-2.yaml');
+  assert.deepEqual([saved.own.saved, saved.own.failedStep, saved.own.why, saved.own.next], [false, '- expect: { visible: { role: checkbox, name: News }, checked: true }', one.why, one.next], saved.text);
+});
+test('A check before the last one that fails late does not prove the last one', async () => {
+  await open('third');
+  await step('- tap: News\n- expect: { visible: { role: checkbox, name: News }, checked: true }\n- expect: { visible: { role: checkbox, name: Mail }, checked: true }');
+  const r = await save('third.yaml');
+  assert.deepEqual([seen.get('/third'), r.own.saved], [3, false], r.text);
+  assert.match(r.own.why, /it stopped somewhere else/);
+  assert.equal(existsSync(p.path('third.yaml')), false);
+});
+
 test('A test without a check of its own is not saved', async () => {
-  await t.call('open_app', { app: 'shop' });
+  await open('shop');
   assert.match(why(await save('a.yaml')), /no check of its own/);
   await step('use: login.yaml');
   assert.match(why(await save('a.yaml')), /no check of its own/);
@@ -77,7 +107,7 @@ test('A test without a check of its own is not saved', async () => {
 });
 
 test('A test is only written into the project, as a new file or over another test', async () => {
-  await t.call('open_app', { app: 'list' });
+  await open('list');
   await step('expect: { visible: Apple }');
   const outside = join(p.dir, 'outside');
   await mkdir(outside);
@@ -105,7 +135,7 @@ test('A test is only written into the project, as a new file or over another tes
 });
 
 test('It says so if a check held before the action, or if nobody checks the last action', async () => {
-  await t.call('open_app', { app: 'list' });
+  await open('list');
   await step('- tap: Nothing\n- expect: { visible: Apple }\n- tap: Remove');
   const r = await save('weak.yaml');
   assert.equal(r.own.result, 'saved', r.text);
@@ -114,7 +144,7 @@ test('It says so if a check held before the action, or if nobody checks the last
 });
 
 test('A test that does not pass from the start is not saved', async () => {
-  await t.call('open_app', { app: 'once' });
+  await open('once');
   await step('expect: { visible: One left }');
   const r = await save('once.yaml');
   assert.deepEqual([r.error, r.own.result, r.own.saved, r.own.failedStep, r.app], [true, 'failed', false, '- expect: { visible: One left }', undefined]);
@@ -123,7 +153,7 @@ test('A test that does not pass from the start is not saved', async () => {
 });
 
 test('A test is not saved if the run with a wrong value stops somewhere else', async () => {
-  await t.call('open_app', { app: 'twice' });
+  await open('twice');
   await step('- tap: Book\n- expect: { visible: Booked }');
   const r = await save('twice.yaml');
   assert.deepEqual([r.error, r.own.result], [true, 'not saved'], r.text);
@@ -132,7 +162,7 @@ test('A test is not saved if the run with a wrong value stops somewhere else', a
 });
 
 test('A secret value does not end up in the file', async () => {
-  await t.call('open_app', { app: 'list' });
+  await open('list');
   await step(`type: { into: Name, text: ${env.DOOR_PIN} }`);
   await step('expect: { visible: Apple }');
   const r = await save('pin.yaml');
@@ -141,7 +171,7 @@ test('A secret value does not end up in the file', async () => {
 });
 
 test('The draft can be changed in the middle, and all of it is done again', async () => {
-  await t.call('open_app', { app: 'list' });
+  await open('list');
   await step('- expect: { visible: Apple }\n- tap: Remove\n- expect: { notVisible: Apple }');
   assert.match(why(await t.call('replace_steps', { from: 6, steps: '' })), /The draft has 4 steps/);
   assert.match(why(await t.call('replace_steps', { from: 1, steps: '- tap: Remove' })), /first step has to be/);

@@ -31,6 +31,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 private const val FRAME_MS = 17L
+/** How often a field has to answer the same, a frame apart, until that is what it makes of a text. Compose fields have had the text at the second answer in all of 90 tries. */
+private const val SAME_TEXT = 6
 /** If getting an element takes longer than this, the app was asked. What is known already takes a few microseconds. This only decides how to go on, not what is read. */
 private const val ASKED_NS = 700_000L
 /** How long the news of a click may take from the app to us once the app has sent it. Only waited for when nothing is heard. */
@@ -342,7 +344,8 @@ class Screen(private val ui: UiAutomation) {
             cls.contains("Spinner") -> "combobox"
             Build.VERSION.SDK_INT >= 28 && n.isHeading -> "heading"
             cls.contains("ImageView") -> if (n.isClickable) "button" else "image"
-            cls.contains("RecyclerView") || cls.contains("ListView") -> "list"
+            // A list of Compose only says that it holds a collection. So do bars with tabs, and those have one row.
+            cls.contains("RecyclerView") || cls.contains("ListView") || n.collectionInfo?.let { it.rowCount != 1 } == true -> "list"
             text != null -> "text"
             else -> "other"
         }
@@ -359,6 +362,8 @@ class Screen(private val ui: UiAutomation) {
                 if (!n.isPassword && n.isEditable) put("value", if (n.isShowingHintText) "" else text.orEmpty())
                 if (n.isCheckable) put("checked", n.isChecked)
                 if (n.isFocused) put("focused", true)
+                // A list makes Views only for the rows that can be seen. What is in a plain box that scrolls stays in the tree.
+                if (n.isScrollable && n.collectionInfo != null) put("more", true)
             }
             .put("secure", n.isPassword).put("enabled", n.isEnabled && pressed(s)?.info?.isEnabled != false).put("editable", n.isEditable)
             .put("visible", if (n.isVisibleToUser) !s.bounds.isEmpty else scrolledAway(s) || underKeyboard(s))
@@ -670,11 +675,29 @@ class Screen(private val ui: UiAutomation) {
         if (!node.isFocused) return told("blocked", "elsewhere", ui.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.className?.toString()?.substringAfterLast('.'))
         val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
         check(node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) { "the device refused the text" }
-        // Fields may cut the text off or write it another way. The app has done that by now, because the text is set on the thread that draws the screen.
-        renew(field)
-        val held = if (node.isShowingHintText) "" else node.text?.toString().orEmpty()
+        val held = settledText(field, text) ?: return JSONObject().put("kind", "yes")
         // Of a password, only its length is told, and only if some of it is missing.
         return JSONObject().put("kind", "yes").apply { if (!node.isPassword) put("got", held) else if (held.length != text.length) put("got", "\u2022".repeat(held.length)) }
+    }
+
+    /**
+     * What the field holds after a text was set. null: the field is gone, as with a code that is sent as soon as it is complete.
+     * A View has the text at once. Compose writes it into the field when it draws the next frame, so right after that the field may still hold what was there before.
+     * Fields may also cut a text off or write it another way, and then the text never comes. So the answer counts once it stays the same. A busy app takes longer to draw, but it takes as long to answer.
+     */
+    private fun settledText(field: Seen, text: String): String? {
+        val node = field.info
+        var last: String? = null
+        var same = 0
+        while (same < SAME_TEXT) {
+            if (last != null) SystemClock.sleep(FRAME_MS)
+            if (!renew(field)) return null
+            val now = if (node.isShowingHintText) "" else node.text?.toString().orEmpty()
+            if (if (node.isPassword) now.length == text.length else now == text) return now
+            same = if (now == last) same + 1 else 1
+            last = now
+        }
+        return last
     }
 
     private fun touch(action: Int, x: Float, y: Float, down: Long, at: Long) {

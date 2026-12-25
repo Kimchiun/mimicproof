@@ -52,7 +52,7 @@ export async function runTests(session: Session, files: string[], platform: Plat
         for (const s of flow.steps) if (s.file === flow.file && s.typed && 'text' in s.typed) w.known.add(s.typed.text);
         const result = await runSteps(flow.name, flow.steps, place.settings, w.driver, { timeoutMs, outDir: resolve(root, OUTPUT_DIR), secrets: secrets.list(), forAi: true, onStep: () => call.progress(++count, total, m.running(file)) });
         ran.push({ name: flow.name, file: flow.file, app: flow.app, address: place.address, platform: place.platform, steps: flow.steps, result });
-        const own = flow.steps.flatMap((s) => (s.file === flow.file ? [hidden(s.title)] : [])), told = resultOf(result, own, sight, (i) => isCheck(flow.steps[i]!)), failed = result.steps.at(-1)?.error === undefined ? undefined : flow.steps[result.steps.length - 1];
+        const own = flow.steps.flatMap((s) => (s.file === flow.file ? [hidden(s.title)] : [])), told = resultOf(result, own, sight, (i) => isCheck(flow.steps[i]!)), failed = flow.steps[result.steps.findIndex((s) => s.error !== undefined)];
         const on: On = { app: place.name, address: plainAddress(place.address), device: w.device() ?? place.platform };
         ons.push(on);
         tests.push({ file, on, ...told.own, ...(failed?.file && failed.line !== undefined && { at: m.inFile(relative(root, failed.file).replaceAll('\\', '/'), failed.line), ...(failed.file === flow.file && { step: hidden(failed.title) }) }) });

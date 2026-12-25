@@ -32,6 +32,19 @@ const DONE = /(?:삭제|제거|취소|보관|해제|정리|이동|차단)(?:를|
 export const saysDone = (rest: string): boolean => DONE.test(rest) && !NOT_DONE.test(rest.replace(/^\s*(?:주문이?\s)?취소/, ''));
 /** Whether a sentence says that the app could not save something: "저장하지 못했습니다", "저장 실패". */
 export const saysFailed = (s: string): boolean => /(?:저장|변경|수정|적용|반영|처리|전송|등록|연결|요청|업데이트)(?:을|를|이|가|에)?\s?(?:하지\s?못했|되지\s?않았|할\s수\s없습니다|실패|안\s됐|안\s됨|오류)/.test(s);
+/** Whether a message says that the app is at it or has done it: "저장 중", "모두 저장됨". */
+export const saysAtIt = (s: string): boolean => /(?:저장|변경|수정|적용|반영|처리|전송|등록|연결|업데이트)(?:을|를|이|가|에)?\s?(?:중|됨|했|하였|되었|됐|완료)/.test(s);
+/**
+ * Whether it tells what can never be changed, or not at some time: "아이디는 변경할 수 없습니다", "제출하면 수정할 수 없습니다", "배송 중에는 변경할 수 없습니다".
+ * Not "비밀번호를 변경할 수 없습니다" or "지금은 변경할 수 없습니다". What cannot be saved is no rule either, whenever it is: "점검 중에는 저장할 수 없습니다".
+ */
+export const saysNever = (s: string): boolean => /(?:(?:후|뒤|다음|이후|중|동안)(?:에|에는|는)?\s|나중에|(?<!않으|없으|아니)면\s).{0,60}(?:변경|수정)(?:을|를)?\s?할\s수\s없|(?<!지금|현재)[은는]\s(?:변경|수정)할\s수\s없/.test(s);
+/** Whether it asks if the user wants to leave: "나가시겠습니까?". */
+export const asksToLeave = (s: string): boolean => /(?:나가|나갈|떠나|떠날|이동|닫|벗어나)[^.?!]{0,60}\?/.test(s);
+/** Without "실패 0건" and "0건 실패". */
+export const withoutNone = (s: string): string => s.replace(/(?:실패|오류|에러|거절|거부)\s{0,3}[:：]?\s{0,3}(?:0\s{0,3}(?:건|개|명|회|통|곳)|0(?![\d.,]*\d|\p{L}|\s{0,3}(?:초|분|시간))|없음)|(?<![\d.,])0\s{0,3}(?:건|개|명|회|통|곳)\s{0,3}(?:의\s)?(?:실패|오류|에러|거절|거부)/gu, ' ');
+/** Whether a message tells about something that went wrong, such as "오류", "실패", "담지 못했습니다" or "쓸 수 없습니다". */
+export const saysWrong = (s: string): boolean => /오류|에러|실패|잘못|거절|거부|문제가\s?(?:발생했|발생하였|생겼)(?:습니다|어|음|다(?!면))|못\s?(?:했|합|함|하)|수\s?없(?:습|어|음|는)/.test(s);
 /** Dates and times written in Korean, as a part of a regular expression. gap matches the space between the parts. */
 export const DATE = (gap: string): string => `(?:\\d{2,4}${gap}년${gap})?\\d{1,2}${gap}월(?:${gap}\\d{1,2}${gap}일)?|\\d{4}${gap}년|\\d{1,2}${gap}시(?:${gap}\\d{1,2}${gap}분)?`;
 
@@ -130,8 +143,11 @@ export const ko: Messages = {
     needsTarget: 'expect에는 visible, notVisible, still 가운데 하나가 필요합니다',
     stillNeedsAction: 'still은 마지막 동작 바로 앞의 화면과 견줍니다. 앱을 연 뒤에 아직 한 동작이 없습니다. 첫 화면에 있는 것을 확인하려면 visible로 적습니다',
     notBefore: (what, act) => `${what}은(는) "${act}" 바로 앞의 화면에도 없어서, 그대로인지 알 수 없음. 새로 나타나야 하는 것이면 still 대신 visible로 적어야 함`,
-    stillWaiting: (what, to) => `${what}은(는) 그대로였지만 이 요청에 아직 답이 없음: ${to}. 답이 온 뒤에 달라지는지는 보지 못함`,
+    stillWaiting: (what, to, sec) => `${what}은(는) 그대로였지만 이 요청에 아직 답이 없음: ${to}. ${sec}초 기다렸고, 답이 온 뒤에 달라지는지는 보지 못함`,
     movedOn: (what) => `${what}은(는) 마지막 동작 바로 뒤에는 적은 대로였음. 그 뒤에 화면의 글자가 바뀌면서 동작 전의 상태로 돌아가 있음. 다음 문제처럼 다른 것으로 넘어간 화면이면 괜찮음. 그때는 이 확인을 빼고 넘어간 화면의 글자를 확인하면 이 참고가 붙지 않음`,
+    wentBlank: '마지막 동작 바로 뒤에는 맞았는데, 그 뒤에 화면의 것이 모두 없어짐. 앱이 멈춘 것일 수 있음',
+    putAway: (what) => `"${what}" 바로 뒤에는 칸의 값이 맞았는데, 그 뒤에 앱이 그 칸을 치우거나 다른 것으로 덮음. 지금 화면은 확인하지 못함. 끝에 화면에 있어야 하는 것을 확인하는 단계를 더해야 함`,
+    newScreen: (what) => `마지막 확인 뒤에 "${what}"에 대한 서버의 답을 기다리는 동안 앱이 화면을 바꿈. 바뀐 것은 확인하지 못함. 저장되었다는 말처럼 답이 오기 전에는 없던 것을 확인하는 단계를 끝에 더해야 함`,
     turnedBack: '마지막 동작 바로 뒤에는 적은 대로였지만, 그 뒤에 앱이 되돌림. 앱이 일부러 되돌리는 것이면 이 확인을 빼고 그 뒤에도 남는 것을 확인해 주세요',
     onlyStill: '달라지지 않은 것만 확인했습니다. 버튼이 아예 먹지 않아도 통과합니다',
     emptyWords: '찾을 글자나 이름, id가 비어 있습니다. 요소가 없어졌거나 글자가 비었는지 확인하려면 expect: { notVisible: { id: total } }처럼 요소만 적습니다. 빈 상자가 화면에 남아 있으면 expect: { visible: { id: total }, text: "" }라고 적습니다',
@@ -149,9 +165,24 @@ export const ko: Messages = {
     alreadySo: (what) => `"${what}" 뒤에 확인한 것이 모두 그 전부터 맞아 있어서, 정말 됐는지는 확인하지 못함. 그 동작으로 달라지는 것을 확인해야 함`,
     leaving: (what) => `${what}은(는) 확인할 때 읽을 수는 있었지만 흐려지며 사라지는 중이었음. 그 자리에 다른 것이 나와야 한다면 그것도 확인해야 함`,
     faded: (what) => `${what}은(는) 확인할 때는 있었지만, 다음 확인을 지켜보는 동안 사라짐. 저절로 사라지는 안내일 수도 있고, 다른 것과 함께 지워졌을 수도 있음. 계속 남아 있어야 하는 것이면 그 뒤에 한 번 더 확인해야 함`,
+    trouble: (text, what, sec, line) => `"${what}" 뒤에 앱이 "${text}"라고 알림. ${sec}초 동안 떴다가 사라짐. 확인은 맞지만, 앱이 그 일을 하지 못했을 수 있음\n  앱에서 직접 해 보고, 되지 않으면 개발자에게 알려야 함\n  이 테스트에서 떠야 맞는 글이면, 그 단계 바로 뒤에 넣을 줄:\n    ${line}`,
+    troubleUp: (text, what, line) => `"${what}" 뒤에 앱이 "${text}"라고 알림. 떠 있는 채로 테스트가 다음으로 넘어감. 확인은 맞지만, 앱이 그 일을 하지 못했을 수 있음\n  앱에서 직접 해 보고, 되지 않으면 개발자에게 알려야 함\n  이 테스트에서 떠야 맞는 글이면, 그 단계 바로 뒤에 넣을 줄:\n    ${line}`,
+    saidNo: (what) => `"${what}" 뒤에 앱이 하지 못했다고 말한 글이 떴습니다. 글은 보고서에 있습니다`,
+    anotherValue: '다른 값',
+    savedBefore: (what, how, alone) => { const list = '\n  - 목록에 더하는 것이면: 끝에서 지우고 없어졌는지 확인해야 함'; return `${what}은(는) 이 테스트가 입력하거나 고르기 전에 지나온 화면에도 이미 있었음. 앞선 실행에서 저장한 것일 수 있어서, 저장이 고장 나도 이 테스트는 통과함. 테스트를 고치면 이 알림이 없어짐${alone ? list : ''}\n  - 값을 바꾸는 칸이면: 다른 값을 먼저 저장하고 같은 화면에서 확인해야 함${how}${alone ? '' : list}\n  - 저장하는 것이 아니면: 입력하지 않은 글자를 확인해야 함. 로그인은 "로그아웃", 찾기는 "검색 결과 1개" 같은 글`; },
+    linesBefore: (lines, before) => `. ${before}번째 줄 앞에 넣을 줄. 새 값은 앱이 받아 주는 다른 값으로 바꿔도 됨:\n${lines.replace(/^/gm, '      ')}`,
+    linesExample: '. 저장하는 단계 앞에 넣을 줄의 예:\n      - type: { into: 새 이름, text: 다른 값 }\n      - tap: 저장\n      - expect: { visible: 다른 값 }',
+    reopen: '. 저장한 직후에는 앱이 입력한 값을 그대로 보여줄 뿐일 수 있음. 그래서 앱을 다시 열고 이 화면으로 온 다음에 값을 하나씩 확인해야 함',
+    reopenExample: '. 저장하는 단계 앞에 넣을 줄의 예:\n      - type: { into: 새 이름, text: 다른 값 }\n      - tap: 저장\n      - open\n      - expect: { visible: 다른 값 }',
+    linesAgain: (from, to) => `. ${from}~${to}번째 줄을 값만 바꿔서 ${from}번째 줄 앞에 한 번 더 적으면 됨`,
+    ifReported: '\n  보고서는 사용자가 볼 것. 보고서에 이 알림이 없으면 고치지 않아도 된다고 사용자에게 함께 전해야 함',
+    shownAs: (name, who, own) => `이름이 ${name}인 것은 창에 가려져 있어서, 창 안에서 그 글자로 보이는 ${who}을(를) 골랐음. 맞게 골랐으면 그 이름으로 적어야 함: ${own}`,
     severalNow: (what) => `안 보이는 것은 맞지만, ${what}이(가) 이제 둘 이상이어서 어느 것을 확인한 것인지 알 수 없음`,
     nothing: '화면에 그림 하나 남지 않고 아무것도 없음. 앱이 멈춘 것일 수 있음',
+    onlyBehind: '화면에 배경 그림만 남고 아무것도 없음. 앱이 멈춘 것일 수 있음',
     notTogether: (what) => `안 보이는 것은 맞지만, ${what}도 이제 화면에 없음`,
+    notKept: (what) => `안 보이는 것은 맞지만, ${what}이(가) 든 새 줄도 사라짐. 입력한 글자가 다른 곳에 새로 나타나지 않았고, 나머지는 그 줄이 나타나기 전과 같음. 앱이 저장하지 못한 것일 수 있음`,
+    rowEither: (step) => `나타났다가 사라져야 하는 줄이면 이 확인 앞에 ${step}를 넣어야 함`,
     inDialog: (words) => `알림 창에 나옴: "${words}"`,
     inToast: (words) => `토스트로 나옴: "${words}"`,
     toastEither: (step) => `떠서는 안 되는 글이면 앱의 문제입니다. 떴다가 사라져야 하는 글이면 이 확인 앞에 ${step}를 넣어 주세요`,
@@ -332,6 +363,7 @@ export const ko: Messages = {
     needsInto: 'type에는 into가 필요합니다',
     needsFrom: 'choose에는 from과 option이 필요합니다. 예: choose: { from: 배송, option: 퀵 }',
     needsAnswer: 'dialog에는 누를 버튼이나 창의 글이 필요합니다. 예: dialog: { text: 이 주문을 삭제할까요?, answer: accept }',
+    variable: (name, into = '...') => `"\${${name}}"은(는) 여기서 값으로 바뀌지 않고 그냥 글자입니다. 환경 변수의 값을 입력하려면 이렇게 적어 주세요:\n    - type: { into: ${into}, env: ${name} }\n  정말 이 글자를 입력해야 하면, 이것도 환경 변수에 넣고 env로 적어 주세요`,
     textOrEnv: 'type에는 text와 env 가운데 하나만 씁니다',
     noEnv: (name) => `환경 변수 ${name}이(가) 없습니다. 실행하기 전에 값을 정해 주세요${setEnv(name, '값')}`,
     emptyEnv: (name) => `환경 변수 ${name}이(가) 비어 있습니다. 실행하기 전에 값을 정해 주세요${setEnv(name, '값')}`,
@@ -378,7 +410,7 @@ ${all.includes('android') ? '  --device     사용할 기기의 adb 이름 (Andr
     passedWithErrors: '통과했지만 앱에서 오류가 났습니다',
     again: (seconds) => `같은 버튼을 다시 누르기 전에 ${seconds}초를 기다렸습니다. 두 번 보내지 않으려는 것입니다`,
     watched: (seconds) => `맞은 뒤에도 되돌아오는 것이 있는지 ${seconds}초를 더 지켜봤습니다`,
-    summary: (r) => `${r.total}개 가운데 통과 ${r.passed}${r.noted ? ` (참고할 점이 있는 통과 ${r.noted})` : ''}, 실패 ${r.failed}${r.blocked ? `, 확인하지 못함 ${r.blocked}` : ''}${r.skipped.length ? `, 실행하지 못함 ${r.skipped.length}: ${r.skipped.join(', ')}` : ''}`,
+    summary: (r) => `${r.total}개 가운데 통과 ${r.passed}${passedParts([[r.todo.app, '앱에서 볼 것'], [r.todo.test, '테스트를 고칠 것'], [r.noted, '참고할 점']])}, 실패 ${r.failed}${r.blocked ? `, 확인하지 못함 ${r.blocked}` : ''}${r.skipped.length ? `, 실행하지 못함 ${r.skipped.length}: ${r.skipped.join(', ')}` : ''}`,
     noFile: (path) => `파일이 없습니다: ${path}`,
     whyInReport: { failed: '실패한 이유는 보고서에 있습니다.', stopped: '멈춘 이유는 보고서에 있습니다.' },
     appErrors: (n, answered) => `앱이 오류를 ${n}개 냈습니다${answered && `. 서버가 답한 번호: ${answered}`}.`,
@@ -399,6 +431,7 @@ ${all.includes('android') ? '  --device     사용할 기기의 adb 이름 (Andr
     pageTitle: (counts, when) => `${counts} - ${PRODUCT} 보고서, ${when}`,
     tests: (n) => `테스트 ${n}개`,
     counts: { failed: (n) => `실패 ${n}`, blocked: (n) => `확인하지 못함 ${n}`, skipped: (n) => `실행하지 못함 ${n}`, healed: (n) => `복구됨 ${n}`, passed: (n) => `통과 ${n}` },
+    todo: { app: (n) => `앱에서 볼 것 ${n}`, test: (n) => `테스트를 고칠 것 ${n}` },
     failedParts: (app, test) => `앱에서 멈춤 ${app}, 테스트를 고칠 것 ${test}`,
     state: { failed: '실패', blocked: '확인하지 못함', skipped: '실행하지 못함', healed: '복구됨', passed: '통과' },
     platform: { web: '웹', android: 'Android', ios: 'iPhone' },
@@ -480,7 +513,7 @@ ${all.includes('android') ? '  --device     사용할 기기의 adb 이름 (Andr
     brief: {
       exists: '화면에 없음', visible: '눈에 보이지 않음', 'in-view': '화면 밖에 있음', stable: '계속 움직임', enabled: '비활성', editable: '글자를 넣을 수 없음', listening: '눌러도 반응하지 않음', 'receives-touch': '다른 것이 가로막음', keyboard: '키보드가 계속 떠 있음', focused: '입력 상태가 되지 않음',
       matches: '다른 것이 보임', unique: '맞는 것이 여러 개', responding: '앱이 응답하지 않음', finished: '앱이 아직 처리하고 있음', typed: '글자가 들어가지 않음', offered: '목록에 없음',
-      empty: '화면에 읽을 것이 없음', server: (status) => `서버 오류 ${status}`, noAnswer: '서버의 답이 없음', error: '앱에서 오류가 남', code: '테스트 코드에서 오류가 남', test: '테스트를 고칠 것', noCheck: '확인한 것이 없음', asked: '창이 뜨지 않음', unanswered: '앱의 물음에 답하지 않음', connect: '앱에 연결하지 못함', env: (name) => `${name} 값이 없음`,
+      empty: '화면에 읽을 것이 없음', server: (status) => `서버 오류 ${status}`, noAnswer: '서버의 답이 없음', error: '앱에서 오류가 남', code: '테스트 코드에서 오류가 남', test: '테스트를 고칠 것', noCheck: '확인한 것이 없음', asked: '창이 뜨지 않음', unanswered: '앱의 물음에 답하지 않음', connect: '앱에 연결하지 못함', browser: '브라우저가 켜지지 않음', env: (name) => `${name} 값이 없음`,
     },
     several: (n) => `조건에 맞는 요소가 화면에 ${n}개 있습니다.`,
     twice: (n) => `한 글에 같은 줄이 ${n}번 있습니다.`,
@@ -501,6 +534,9 @@ ${all.includes('android') ? '  --device     사용할 기기의 adb 이름 (Andr
     noWindow: '앱이 답할 창을 띄우지 않았습니다.',
     noWindowWith: (words) => `앱이 "${words}"라고 묻는 창을 띄우지 않았습니다.`,
     inToast: (what) => `${tied(what, '이', '가')} 나오면 안 되는데 앱이 토스트로 띄웠습니다.`,
+    notKept: (what) => `${tied(what, '이', '가')} 든 새 줄이 목록에 나타났다가 사라졌습니다. 입력한 글자가 다른 곳에 새로 나타나지도 않았습니다.`,
+    askStays: (what) => `${tied(what, '이', '가')} 든 줄은 목록에 계속 남아 있어야 하나요?`,
+    rowFirst: '나타났다가 사라지는 줄이 맞으면 이 단계를 이 확인 바로 앞에 넣어 주세요:',
     toastFirst: '떴다가 사라지는 안내라면 이 단계를 이 확인 바로 앞에 넣어 주세요:',
     toastNotInPicture: '토스트는 몇 초 뒤에 저절로 사라져서 사진에 없을 수 있습니다.',
     inDialog: (what) => `${tied(what, '이', '가')} 나오면 안 되는데 앱이 띄운 알림 창에 나왔습니다.`,
@@ -656,6 +692,8 @@ ${all.includes('android') ? '  --device     사용할 기기의 adb 이름 (Andr
     askOpens: '쓰시는 브라우저에서 앱 주소를 열어 보세요. 열리나요?',
     notYet: (place) => `앱의 문제가 아닙니다. ${PRODUCT}가 아직 하지 못하는 일이니, 지금은 이 단계를 빼 주세요: ${place}.`,
     connect: '앱이 켜져 있는지, 설정 파일의 주소가 맞는지 확인하고 다시 실행해 주세요. 앱에 버그가 있는지는 확인하지 못했습니다.',
+    browserHung: '브라우저가 켜지지 않아 아무것도 확인하지 못했습니다.',
+    openBrowser: '이 컴퓨터에서 브라우저가 열리는지 본 뒤 다시 실행해 주세요. 앱에 버그가 있는지는 확인하지 못했습니다.',
     fixTest: (place) => `앱이 아니라 테스트의 문제입니다. 고치고 다시 실행해 주세요: ${place}.`,
     reportTool: `한 번 더 실행해 주세요. 또 그러면 "개발자용 정보"에 있는 문구를 ${PRODUCT}에 알려 주세요. 화면 사진은 보내지 않아도 됩니다.`,
     appFirst: '이보다 먼저 앱에서 오류가 나서 앱이 원인일 수 있습니다. 이 파일을 개발자에게 보내 주세요.',
@@ -901,6 +939,7 @@ use: login.yaml
     found: (n, words) => `"${words}"이(가) 든 요소 ${n}개`,
     cut: (shown, all) => `요소 ${all}개 가운데 앞의 ${shown}개만 보여 드렸습니다. 다른 것은 look에 "find"를 적어 찾으세요.`,
     otherNotes: { names: '앱의 글자가 든 참고는 여기에 적지 않습니다. 있든 없든 늘 이렇게 적습니다. save_test와 run_tests의 보고서에는 있습니다.', text: '보여 줄 수 없는 것이 들어 있을 수 있어 일부 참고를 뺐습니다. save_test와 run_tests의 보고서에는 있습니다.' },
+    askToFix: '저장이 고장 나도 이 테스트는 통과할 수 있습니다. 참고에 고치는 방법이 있습니다. 고칠 줄을 사용자에게 보여 주고, 고칠지 물어보세요. 보고서에 이 알림이 없으면 고치지 않아도 된다고도 말해 주세요.',
     tellNotes: '보고서도 봐 달라고 사용자에게 전해 주세요. 확인하지 못한 것이 있을 수 있는데, 여기서는 그것을 알 수 없습니다.',
     asks: '앱이 브라우저 창으로 묻고 있습니다. 답할 때까지 화면이 멈춰 있어서 지금은 다른 일을 하거나 화면을 볼 수 없습니다. 다음 단계에서 답해야 합니다.',
     buttons: 'accept는 확인을, dismiss는 취소를 누릅니다.',
@@ -974,6 +1013,7 @@ use: login.yaml
       open: '앱을 살펴봐야 합니다. 앱이 열리지 않는다고 사용자에게 알리세요.',
       server: '서버가 멈춰 있다고 사용자에게 알리세요. 다시 켜지면 한 번 더 실행하세요.',
       environment: '앱이 켜져 있는지 사용자에게 묻고 다시 실행하세요.',
+      browser: '앱이 아니라 이 컴퓨터의 문제입니다. 브라우저가 열리는지 사용자에게 묻고 다시 실행하세요.',
       test: '앱이 아니라 테스트를 고쳐야 합니다.',
       code: '테스트에 적힌 코드가 오류로 멈췄습니다. 사용자가 봐야 합니다.',
       tool: `다시 실행하세요. 또 그러면 사용자가 ${PRODUCT}에 알릴 수 있습니다.`,
@@ -1035,6 +1075,8 @@ use: login.yaml
   driver: {
     openFirst: 'open을 먼저 실행해야 합니다',
     noSettings: (platform) => `이 앱에는 ${platform} 설정이 없습니다`,
+    noStart: '브라우저가 30초 안에 켜지지 않았고, 새로 켜 봐도 마찬가지였습니다. 앱의 문제인지는 알 수 없습니다. 이 컴퓨터에서 브라우저가 열리는지 본 뒤 테스트를 다시 돌려 주세요',
+    startedAgain: '브라우저가 30초 안에 켜지지 않아서 새로 켰습니다',
     reopened: '앞에서 화면이 멈춰서 새로 열었습니다. 쿠키만 이어집니다',
     newWindow: (url) => `새 창이 열렸습니다. 새 창 안은 아직 다루지 못합니다: ${url}`,
     notOpened: (why, url, code) => `앱이 열리지 않습니다: ${why} (${url}, ${code || '응답 뒤 멈춤'})`,
@@ -1068,3 +1110,5 @@ use: login.yaml
     crashed: (why) => `앱이 비정상 종료됨: ${why}`,
   },
 };
+/** (앱에서 볼 것 2, 테스트를 고칠 것 6) */
+function passedParts(parts: [number, string][]): string { const all = parts.filter(([n]) => n > 0); return all.length ? ` (${all.map(([n, what]) => `${what} ${n}`).join(', ')})` : ''; }

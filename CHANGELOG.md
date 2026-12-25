@@ -2,6 +2,45 @@
 
 What changed in each version, newest first. MimicProof is in alpha, so test files and settings can still change between versions.
 
+## 0.1.0-alpha.4 (2026-12-26)
+
+### Added
+
+- If the app says that it could not do something, such as "Could not save", and the test goes on and passes, the result now tells which step it was after. This counts if the message goes away again, or if it is still up as an alert or a small window above the page. An error that stays in the text of the page gives no note. If the message is right in this test, the note shows the line that says so, and then it is gone. "10 sent, 0 failed" is no error.
+- If a value that the test saves was already on a screen before it was typed, the result says that it may be left from an earlier run, and that the test would pass even if saving were broken. For typed text, it shows lines to add that save another value first, or an example if they might not work in this test. If the test adds something to a list, remove it at the end instead. Then the note is gone. What is typed into a search field does not count. This only works on the web. In an app that does not let you save two values or remove what you have added, the note stays.
+- The last line of the output and the top of the report say how many of the passed tests have something to look at in the app, and how many need a change: `9 passed (1 to look at in the app, 2 where the test needs a change)`.
+- An AI tool hears of both notes, too. As long as you have not allowed it to read the text of the app, it only hears that the app said that it could not do something, not what it said.
+- If a step names a button that is behind a window, and a button in the window only shows this word, the one in the window is taken as before. The result now says so and gives the name to write.
+
+### Changed
+
+- If a row with the text that was just typed comes up in a list and goes away again while a later check is still watching the screen, such as a `notVisible`, that check fails. Before, it passed, sometimes with a note. If the row should go away, put `expect: { notVisible: ... }` before that check. The report shows the line.
+- If a check of `checked` or `value` went on without the answer of the server, and no other action comes after it, MimicProof now waits for that answer at the end of the test and looks again. If the app has taken the change back, the test fails at that check. Before, it passed with a note. This takes up to the time limit once for each test if the answer never comes, and the note then says which request it was. A connection that only listens for news does not count. An answer that has begun to arrive gets two seconds to be complete. If another action comes after the check, such as a tap or `open`, there is only the note, as before.
+- If everything on the screen is gone after a check of `checked` or `value` has held, the check fails, since the app may have crashed.
+- If a check of `value` has held right after typing, and the app then takes the field away or puts a window over it, a note says that nothing has checked what is on the screen now, such as a login page or "Your session has expired". Before, the test passed without a note. This only works on the web, and only if it happens within half a second, or with the answer to a request that was sent by then. If a later check holds, there is no note.
+- If the app changes the screen while MimicProof waits for an answer at the end, a note says that nothing of that was checked. A short message such as "Saved" gives no note. Neither does a text that changes while the check itself is still waiting. So at the end, check something that is not there before the answer.
+- If an AI tool runs a test, MimicProof does not wait as long for a late answer once the app shows a text with the typed words in it, such as "Hello Kim". Otherwise the time would tell the AI tool which words are on the screen. So a test may pass there and fail when you run it. Your own run is the one that counts.
+- After `answer: dismiss`, a check of something that was there before the question watches it for one second. An app that deletes it although the answer was Cancel no longer passes.
+- A window under `popups` is closed first if the page has what the step looks for, too. Before, a step could tap the "OK" of a cookie window instead of the one on the page. If only the window has it, or the test has just checked its text, the window stays.
+- `text: "${SHOP_PASSWORD}"` now stops the test before it runs, and the message shows the line to write with `env`. Before, these characters were typed as they are, and the login failed.
+
+### Fixed
+
+- If the browser hangs while it starts, another one is started after 30 seconds, and a note says so. Before, the test failed after 90 seconds as if the app had stopped. If the second one hangs as well, the report says that the browser did not start.
+- If the next screen shows only a picture behind it in the end, set on `body` or `html`, this no longer counts as an empty page. If there was more on the screen before the last tap, and all of it is gone, the check still fails.
+- A check could pass on the page that was there before, although the next page had come already, for example an error page. Now the screen is read again.
+- If an answer of the server comes while the screen is being read, a check of `checked` or `value` no longer passes on what was there before that answer.
+- The command ends soon after its last line, also if a browser that has hung does not close.
+- `mimicproof mcp` could keep running, with one processor core busy, if the AI tool was closed all of a sudden and an error came after that. Now it ends.
+- If an app shows a saved value only some time after it has opened, yesterday's value no longer counts as proof that the step before has worked.
+
+### Android
+
+- If a row with the text that was just typed comes up in a list and goes away again, a later check that is still watching the screen fails here, too, also in a list made with Compose. But if the list has more rows than fit on the screen, for example because the keyboard has come up, the row may only be out of view. Then there is a note instead.
+- Typing into a field made with Compose could fail as if some of the text were missing, although all of it was there. Now the field is read again before that is said.
+- Typing a code no longer fails if the field goes away as soon as the code is complete.
+- A toast with a warning sign and nothing but the words of a check counts as those words: "⚠ Order not saved" fails a check that "Order not saved" is not there. Only a trash can or a tick means that something was removed or done.
+
 ## 0.1.0-alpha.3 (2026-12-25)
 
 ### Added

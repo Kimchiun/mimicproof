@@ -24,6 +24,29 @@ test('Answers Cancel, and the app leaves everything as it was', async () => pass
   - dialog: { text: Delete Apple?, answer: dismiss }
   - expect: { visible: Kept }
   - expect: { visible: Apple }`)));
+/** no: what the app does when the answer is Cancel. */
+const NO = '- tap: { text: Delete, row: Milk }\n- dialog: { text: Delete?, answer: dismiss }\n', KEEPS = `${NO}- expect: { visible: Milk }`;
+const list = (no: string) => `<ul><li>Milk <button onclick="const li=this.parentNode;if(confirm('Delete?'))li.remove();else{${no}}">Delete</button></li><li>Tea <button>Delete</button></li></ul><p id="k"></p>`;
+test('Bug, fails: the app does it although the answer was Cancel, only a little later', async () => {
+  stops(await run(list('setTimeout(()=>li.remove(),300)'), KEEPS), /Milk/);
+  stops(await run(list('setTimeout(()=>li.remove(),400)'), `${NO}- expect: { visible: Delete, count: 2 }`), /Expected 2 elements, got 1/);
+  stops(await run(`<label><input type="checkbox" id="c" checked onclick="if(!confirm('Turn off?')){event.preventDefault();setTimeout(()=>c.checked=false,400)}"> Backup</label>`, "- tap: Backup\n- dialog: { text: 'Turn off?', answer: dismiss }\n- expect: { visible: { role: checkbox, name: Backup }, checked: true }"), /checked/i);
+  // The server does it.
+  web.wait = 1_400;
+  stops(await run(list("setTimeout(()=>fetch('/wait',{method:'POST'}).then(()=>li.remove()),50)"), KEEPS, 4_000), /Milk/);
+});
+test('After Cancel, an app that works passes, and all checks together take about a second more', async () => {
+  const r = await run(list(''), `${KEEPS}\n- expect: { visible: Tea }\n- expect: { visible: Delete, count: 2 }`), took = r.steps.slice(3).reduce((n, s) => n + s.ms, 0);
+  passes(r);
+  assert.ok(took >= 700 && took < 2_000, String(took));
+  // It fetches the list again.
+  web.wait = 300;
+  passes(await run(list("li.hidden=true;fetch('/wait').then(()=>li.hidden=false)"), KEEPS, 3_000));
+  // What it says now may be gone by the time the answer comes, so the note is all that is left to say.
+  const says = await run(list("k.textContent='Nothing was deleted';setTimeout(()=>k.textContent='',2600);setTimeout(()=>fetch('/never',{method:'POST'}),50)"), `${KEEPS}\n- expect: { visible: Nothing was deleted }`, 5_000);
+  assert.equal(says.status, 'passed', JSON.stringify(says));
+  assert.match(says.notes.join('\n'), /no answer yet: POST .*\/never/);
+});
 test('Answers without looking at the words', async () => passes(await run(DELETE, '- tap: Delete\n- dialog: accept\n- expect: { visible: Deleted }')));
 test('The words may be on several lines', async () => passes(await run(`<button onclick="if(confirm('Delete Apple?\\n\\nThis cannot be undone.'))n.textContent='Deleted'">Delete</button>`, '- tap: Delete\n- dialog: { text: Delete Apple? This cannot be undone., answer: accept }\n- expect: { visible: Deleted }')));
 

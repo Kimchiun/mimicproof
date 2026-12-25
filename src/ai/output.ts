@@ -19,8 +19,8 @@ export interface Teller {
   forAi: boolean;
   /** blocked: the app is not to blame, so the test has not failed but stopped. */
   step(s: StepResult, blocked?: boolean): void;
-  /** times: what the test has spent its time on. Returns whether there is something to look at although the test has passed. */
-  end(r: RunResult, times: readonly string[]): boolean;
+  /** times: what the test has spent its time on. Returns what there is to look at although the test has passed: something in the app, the test itself, or only a note. */
+  end(r: RunResult, times: readonly string[]): 'app' | 'test' | 'note' | undefined;
 }
 
 /**
@@ -55,15 +55,17 @@ export class Guard {
         print(`\n${[why.app ?? why.own, ...(why.app === undefined ? [m.whyInReport[blocked ? 'stopped' : 'failed']] : []), m.stepAt(place)].join('\n').replace(/^/gm, '    ')}\n`);
       },
       end: (r, times) => {
-        const rest = afterAway(sight), flaws = notesOf(r.flaws, titles, rest), notes = notesOf(r.notes, titles, rest), errors = eventsOf(r.events, rest);
+        const rest = afterAway(sight), flaws = notesOf(r.flaws, titles, rest), notes = notesOf(r.notes, titles, rest, r.tasks), errors = eventsOf(r.events, rest);
         for (const f of [...flaws.own, ...flaws.app, ...(flaws.kept ? [m.whyInReport.failed] : [])]) print(`\n  ${m.failed}  ${f.replace(/\n/g, '\n        ')}\n`);
-        for (const n of [...notes.own, ...notes.app]) print(`  ${m.note}  ${n}`);
+        for (const n of [...notes.own, ...notes.app]) print(`  ${m.note}  ${n.replace(/\n/g, '\n        ')}`);
         for (const t of times) print(`  ${m.info}  ${t}`);
         const told = errors.app.appErrors as string[] | undefined, count = errors.own.appErrors as { count: number; serverAnswered?: number[] } | undefined;
         if (count) print(`  ${m.note}  ${r.status === 'passed' ? `${m.passedWithErrors}. ` : ''}${m.appErrors(count.count, (count.serverAnswered ?? []).join(', '))}`);
         for (const e of told ?? []) print(`  ${m.log}  ${e}`);
         if (flaws.kept || notes.kept || (count && !told)) this.withheld = true;
-        return notes.own.length > 0 || notes.app.length > 0 || count !== undefined;
+        // Without the text of the app, there may be more to tell than people are told. So only what is told here counts.
+        const given = r.tasks.filter((t) => notes.own.includes(t.own!) || notes.own.includes(t.note!) || (t.for === 'app' && scope === 'text' && !rest.watch.strayed && t.note !== undefined));
+        return (['app', 'test'] as const).find((f) => given.some((t) => t.for === f)) ?? (notes.own.length > 0 || notes.app.length > 0 || count !== undefined ? 'note' : undefined);
       },
     };
   }

@@ -57,7 +57,7 @@ export interface TestEntry {
   at?: { file: string; line: number };
   /** Written in TypeScript, where the tool does not see the single steps. */
   code: boolean;
-  flaws: string[]; notes: string[]; events: EventEntry[]; /** How many more kinds of events there were. */ moreEvents: number;
+  flaws: string[]; notes: string[]; /** What is left to do about it, although it has passed. */ todo?: 'app' | 'test'; events: EventEntry[]; /** How many more kinds of events there were. */ moreEvents: number;
   /** Requests that the server turned down. */
   refused: EventEntry[];
   /** The last window that came up after the last action, if the test has no step for it. */
@@ -131,7 +131,7 @@ export function collect(run: Run, redact: (s: string) => string): Report {
         return { title: text(s.title), status: !r ? 'not-run' : r.error === undefined ? 'passed' : 'failed', ms: r?.ms, file: s.file && place(s.file), line: s.line, ...(r?.closed && { closed: r.closed.map(text) }), ...(r?.remark && { remark: r.remark }), ...(typed && { typed: 'env' in typed ? typed : { text: text(s.secret === undefined ? typed.text : say().hidden) } }), ...(typed && r?.into && { into: text(r.into) }) };
       }),
       stopped, stop: failed?.stop && { ...failed.stop, detail: failed.stop.detail && text(failed.stop.detail) }, error: failed?.error && text(failed.error), ...(failed?.allNews && { allNews: whole(failed.allNews) }),
-      flaws: result.flaws.map(text), notes: result.notes.map(text), events: events.slice(0, MOST_EVENTS), moreEvents: Math.max(0, events.length - MOST_EVENTS), refused: refused.slice(0, MOST_EVENTS),
+      flaws: result.flaws.map(text), notes: result.notes.map(text), ...(result.status === 'passed' && { todo: (['app', 'test'] as const).find((f) => result.tasks.some((t) => t.for === f && t.note !== undefined)) }), events: events.slice(0, MOST_EVENTS), moreEvents: Math.max(0, events.length - MOST_EVENTS), refused: refused.slice(0, MOST_EVENTS),
       dialog: dialog && { words: text(dialog.dialog!) }, tapped: result.tapped && text(result.tapped),
       sameValues: typed ? run.ran.filter((r) => r.result.status === 'passed' && r.app === app && r.platform === platform && r.steps.some((s) => s.typed && s.file === typed.file && s.line === typed.line)).length : 0,
       ...(by >= 0 && { typedHere: { step: by + 1, ...(steps[by]!.typed && 'env' in steps[by]!.typed && { env: steps[by]!.typed.env }) } }),
@@ -146,7 +146,7 @@ export function collect(run: Run, redact: (s: string) => string): Report {
   });
   const order: Status[] = ['failed', 'blocked', 'skipped', 'healed', 'passed'], 
     /** Among the tests that passed, the ones with something to read come first. */
-    shown = (t: TestEntry) => Number(t.status === 'passed' && t.notes.length + t.events.length > 0);
+    shown = (t: TestEntry) => (t.status !== 'passed' ? 0 : t.todo === 'app' ? 3 : t.todo === 'test' ? 2 : Number(t.notes.length + t.events.length > 0));
   return {
     started: run.started, ms: run.ms, version: run.version, system: `Node.js ${process.versions.node}, ${process.platform} ${release()}`,
     tests: [...run.ran.map(entry), ...skipped].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || shown(b) - shown(a)),

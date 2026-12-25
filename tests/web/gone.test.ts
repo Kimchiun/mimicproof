@@ -14,7 +14,6 @@ const LIMIT = 400;
 const page = (s: string[]) => `<h1>연습</h1><button id="go" style="position:relative;z-index:99">누르기</button><p id="k" style="position:relative;z-index:99"></p><div id="z">${s[0]}</div>${s.slice(1).map((h, i) => `<template id="n${i + 1}">${h}</template>`).join('')}
   <script>let i=0;go.onclick=()=>setTimeout(()=>{i++;z.innerHTML=document.getElementById('n'+i).innerHTML;k.textContent='끝 '+'가나다라마'[i-1]},30)</script>`;
 
-// Reporting text that appeared and went away again is not built yet.
 for (const m of SCREENS.filter((m) => m.flash === undefined)) test(`${m.want}: ${m.n}`, async () => {
   const app = await web.show(page(m.s), LIMIT);
   for (let i = 1; i < m.s.length; i++) { await app.tap({ id: 'go' }); await app.expect({ visible: { id: 'k' }, text: `끝 ${'가나다라마'[i - 1]}` }); }
@@ -32,6 +31,17 @@ for (const m of SCREENS.filter((m) => m.flash === undefined)) test(`${m.want}: $
 for (const [what, html, words, shown] of SHOWN.filter(([what]) => what !== 'placeholder')) test(`${shown ? 'visible' : 'not visible'}: ${what}`, async () => {
   const app = await web.show(html, 250), check = app.expect({ visible: { text: words } });
   if (shown) await check; else await assert.rejects(check, /더 긴 글의 일부임|요소가 화면에 없음/);
+});
+
+// The screen in the middle goes away by itself. The first one is cleared before it comes up.
+for (const m of SCREENS.filter((m) => m.flash !== undefined)) test(`${m.want}: ${m.n}`, async () => {
+  const app = await web.show(`<h1>연습</h1><button id="go">누르기</button><p id="k"></p><div id="z">${m.s[0]}</div><template id="n1">${m.s[1]}</template><template id="n2">${m.s[2]}</template>
+    <script>const to=(t)=>{z.innerHTML=t?t.innerHTML:''};go.onclick=()=>{to();setTimeout(()=>{to(n1);k.textContent='끝'},150);setTimeout(()=>to(n2),500)}</script>`, 900);
+  await app.tap({ id: 'go' });
+  await app.expect({ visible: { id: 'k' }, text: '끝' });
+  await app.expect({ notVisible: { text: m.x } });
+  app.finish();
+  assert.equal(app.notes.length ? 'note' : 'pass', m.want, app.notes.join('\n'));
 });
 
 test('A placeholder in an empty field does not count as text on the screen, and the reason is given', async () => {

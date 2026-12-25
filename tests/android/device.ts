@@ -60,5 +60,8 @@ export function phone() {
   }
 }
 
+/** The notes without the one that the screen went on changing. How long the first screen of a Compose app takes depends on the phone, and no test is about that. */
+export const calm = (notes: readonly string[]) => notes.filter((n) => !/화면이 계속 바뀜/.test(n));
+
 /** A test that needs the device. untold: it is known to fail, because Android does not tell enough about this screen. */
 export const onPhone = (name: string, work: () => Promise<void>, untold?: Untold) => test(name, { skip, ...(untold && { todo: UNTOLD[untold] }) }, work);

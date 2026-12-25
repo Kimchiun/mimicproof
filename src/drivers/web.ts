@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import type { Socket } from 'node:net';
 import { installTimers } from './timers.ts';
-import { chromium, type Browser, type BrowserContext, type CDPSession, type Dialog, type Page, type Request } from 'playwright';
+import { chromium, errors, type Browser, type BrowserContext, type CDPSession, type Dialog, type Page, type Request } from 'playwright';
 import { EnvironmentError, OpenFailure, UsageError } from '../core/errors.ts';
 import type { Drawn, AppTarget, Asks, Call, DeviceEvent, Driver, Hearing, Input, Inspection, OpenOptions, Option, Outcome, Point, Reception, Rect, Roll, Snapshot, Told } from '../core/types.ts';
 import { REFUSED } from '../core/traffic.ts';
@@ -37,14 +37,20 @@ interface Node { backendNodeId: number; children?: Node[]; shadowRoots?: Node[];
 
 export interface WebOptions { headed?: boolean; channel?: string; viewport?: { width: number; height: number } }
 
-/** If no browser is set, uses the Chromium made for Playwright, or the installed Chrome if that is missing. */
-export async function launchBrowser({ headed, channel }: WebOptions): Promise<{ browser: Browser; name: string }> {
+/** A browser starts within a few seconds, even on a busy computer. On a Mac, one in thousands hangs while it starts, and the next one is fine. */
+const START_MS = 30_000;
+/** If no browser is set, uses the Chromium made for Playwright, or the installed Chrome if that is missing. again: the first one did not start. */
+export async function launchBrowser({ headed, channel }: WebOptions): Promise<{ browser: Browser; name: string; again: boolean }> {
   const use = channel ?? (existsSync(chromium.executablePath()) ? undefined : 'chrome');
-  const browser = await chromium.launch({ headless: !headed, channel: use });
+  const start = () => chromium.launch({ headless: !headed, channel: use, timeout: START_MS }), late = (e: unknown) => e instanceof errors.TimeoutError;
+  let again = false;
+  const browser = await start().catch((e) => { if (!late(e)) throw e; again = true; return start(); }).catch((e) => { throw late(e) ? new EnvironmentError(say().driver.noStart) : e; });
   // The browser works without it, too.
   await endsWithUs(browser).catch(() => undefined);
-  return { browser, name: use ?? 'chromium' };
+  return { browser, name: use ?? 'chromium', again };
 }
+/** What to do if launchBrowser() has failed. */
+export const withoutBrowser = (e: unknown): string => (e instanceof EnvironmentError ? e.message : say().doctor.installBrowser);
 /**
  * If this program is killed, it can no longer close its browser. On a Mac, a browser with an open page then stays for good.
  * So a small shell waits for the end of its input, which comes when this program is gone in any way, and closes the browser.
@@ -80,8 +86,10 @@ export class WebDriver implements Driver {
   /** Requests that started after the last action and are not done yet. */
   private readonly pending = new Set<Request>();
   private idle?: () => void;
+  /** How many answers there were that bring a new page. */
+  private pages = 0;
   /** Requests sent since the app was opened, with when they were noticed and when they were answered. */
-  private readonly sent = new Map<Request, { at: number; done?: number; begun?: boolean; /** The answer comes bit by bit. */ stream?: boolean; ended?: number }>();
+  private readonly sent = new Map<Request, { at: number; done?: number; begun?: number; /** The answer comes bit by bit. */ stream?: boolean; ended?: number }>();
   /** Pictures, styles, and the requests of other frames. The screen does not wait for them, but an app may go on only once it has them. */
   private readonly parts = new Map<Request, { at: number; ended?: number }>();
 
@@ -103,7 +111,11 @@ export class WebDriver implements Driver {
   async open(app: AppTarget, { reset, params }: OpenOptions): Promise<void> {
     if (!app.web) throw new UsageError(say().driver.noSettings('web'));
     const started = !this.browser;
-    this.browser ??= (await launchBrowser(this.options)).browser;
+    if (!this.browser) {
+      const { browser, again } = await launchBrowser(this.options);
+      this.browser = browser;
+      if (again) this.log.push({ at: Date.now(), source: 'app', level: 'info', message: say().driver.startedAgain });
+    }
     let keep: Awaited<ReturnType<BrowserContext['cookies']>> = [];
     if (!reset && this.page && !await this.alive()) {
       keep = await this.context!.cookies();
@@ -167,16 +179,19 @@ export class WebDriver implements Driver {
     /** The number of the screen that was seen settled. Even if all the time went into waiting for an answer, it is still settled if it has not changed since. */
     let unfinished: string[] | undefined, still: number | undefined, last = 0;
     for (;;) {
+      const { pages } = this;
       let s = JSON.parse(await this.agent('read', Math.max(last, deadline - performance.now()), spare)) as Read;
       if (await this.openSlots(s.slots)) s = { ...JSON.parse(await this.agent('read', 0, spare)) as Read, settled: s.settled, calm: s.calm };
       if (s.settled) still = s.revision;
       const left = deadline - performance.now();
+      // The next page has come while this one was read. So this is the old one, although nothing is left to wait for.
+      if (settleMs && !this.pending.size && this.pages !== pages && (left > 0 || !last)) { still = undefined; last = LAST_LOOK_MS; continue; }
       if (settleMs && this.pending.size && (s.settled || s.calm) && left > 0) { await this.answered(left); last = LAST_LOOK_MS; continue; }
       if (settleMs && this.pending.size) {
         unfinished = [...new Set([...this.pending].map((r) => bare(r.url())))];
         this.pending.clear();
       }
-      return { revision: s.revision, settled: s.settled || still === s.revision, calm: s.calm, blank: s.blank, viewport: { x: 0, y: 0, width: s.width, height: s.height }, nodes: s.nodes.map((n) => unpack(n, s.kinds)), unseen: s.unseen, unfinished };
+      return { revision: s.revision, settled: s.settled || still === s.revision, calm: s.calm, blank: s.blank, viewport: { x: 0, y: 0, width: s.width, height: s.height }, page: { address: s.address, born: s.born }, nodes: s.nodes.map((n) => unpack(n, s.kinds)), unseen: s.unseen, unfinished };
     }
   }
 
@@ -449,7 +464,7 @@ export class WebDriver implements Driver {
   private reached = false;
   calls(): Call[] {
     // The signal may arrive late, so use the time noted by the browser if there is one.
-    return [...this.sent].map(([r, { at, done, begun }]) => ({ to: `${r.method()} ${bare(r.url())}`, at: r.timing().startTime > 0 ? r.timing().startTime : at, done, begun, file: r.method() === 'GET' && FILES.has(r.resourceType()) })).sort((a, b) => a.at - b.at);
+    return [...this.sent].map(([r, { at, done, begun }]) => ({ to: `${r.method()} ${bare(r.url())}`, at: r.timing().startTime > 0 ? r.timing().startTime : at, done, begun, file: r.method() === 'GET' && FILES.has(r.resourceType()), values: () => valuesOf(r), asks: () => onlyAsks(r.postData()) })).sort((a, b) => a.at - b.at);
   }
 
   async timers(since: number, heard: number): Promise<{ due: number[]; last: number; streams: number; jobs: number; loops: number }> {
@@ -503,9 +518,11 @@ export class WebDriver implements Driver {
       const one = this.sent.get(r.request());
       // An answer that is sent bit by bit may never end. Once it has started, treat it as answered.
       if (/^(text\/event-stream|application\/(x-)?(nd|json-?l|stream\+)|multipart\/x-mixed-replace)/i.test(r.headers()['content-type'] ?? '')) { done(r.request()); if (one) one.stream = true; }
-      if (one) one.begun = true;
+      if (one) one.begun = Date.now();
       const itself = r.request().isNavigationRequest() && mine(r.request(), page), status = r.status();
       if (itself && r.ok()) this.reached = true;
+      // With 204 and 205, the page stays. With 3xx, another answer comes.
+      if (itself && status !== 204 && status !== 205 && !(status >= 300 && status < 400)) this.pages++;
       if (status >= 400) add('network', 'error', `${r.request().method()} ${bare(r.url())}: HTTP ${status}`, { ...(REFUSED.has(status) && { usual: true }), ...(/^(document|fetch|xhr)$/.test(r.request().resourceType()) && { status, page: itself }) });
     });
   }
@@ -514,6 +531,37 @@ export class WebDriver implements Driver {
 /** The query string may hold tokens or personal data, and there may be a password in front of the host, so they are not recorded. */
 /** An object in the console with a text of more than 100 characters in it. Chrome leaves out the middle of it, or the end if it is of an error. After a space or a comma, it has left out whole entries. */
 const SHORTENED = /^[[{][^]{49,}(?:[^\s,]\u2026|\u2026[^\s,}\])])/;
+/** Some apps send an object as a text within another one. */
+const objectIn = (text: string): unknown => { try { return JSON.parse(text); } catch { return undefined; } };
+/** What a request has sent, field by field. Put together, a "2" and a "12000" would read as one number. undefined if it cannot be read, such as a file or something packed. */
+export const valuesIn = (type: string, body: Buffer): string[] | undefined => {
+  const text = body.toString('utf8');
+  if (text.includes('\ufffd') || text.includes('\0')) return undefined;
+  const parts = /^multipart\/form-data\b.*?\bboundary="?([^";]+)/i.exec(type)?.[1];
+  if (parts !== undefined) return text.split(`--${parts}`).slice(1, -1).map((p) => p.slice(p.indexOf('\r\n\r\n') + 4).replace(/\r\n$/, ''));
+  if (/^application\/x-www-form-urlencoded\b/i.test(type)) return [...new URLSearchParams(text).values()];
+  const all: string[] = [], walk = (v: unknown): void => { if (typeof v === 'object' && v !== null) Object.values(v).forEach(walk); else if (typeof v === 'string' || typeof v === 'number') { const one = String(v), inner = /^\s*[[{]/.test(one) ? objectIn(one) : undefined; if (inner) walk(inner); else all.push(one); } };
+  try { walk(JSON.parse(text)); return all; } catch { return [text]; }
+};
+/** Whether a request only has GraphQL queries in it. Those are sent with POST, too, but they save nothing. If only the name of a stored query is sent, nobody can tell. */
+export const onlyAsks = (body: string | null): boolean => {
+  if (!body?.includes('"query"')) return false;
+  let all: unknown;
+  try { all = JSON.parse(body); } catch { return false; }
+  const each = Array.isArray(all) ? all : [all];
+  return each.length > 0 && each.every((one) => {
+    const query: unknown = one?.query;
+    if (typeof query !== 'string') return false;
+    const bare = query.replace(/"""[^]*?"""|"(?:\\.|[^"\\\n])*"|#[^\n]*/g, ' ');
+    return /^\s*(?:(?:query|fragment)\b[^{]*)?\{[^]*\}\s*$/.test(bare) && !/(?:^|\})\s*mutation\b/.test(bare);
+  });
+};
+const valuesOf = (r: Request): string[] | undefined => {
+  const body = r.postDataBuffer(), sent = r.headers();
+  if (sent['content-encoding']) return undefined;
+  // The browser gives no body both when there is none and when it cannot be read.
+  return body ? valuesIn(sent['content-type'] ?? '', body) : sent['content-length'] === '0' ? [] : undefined;
+};
 const bare = (url: string) => url.split(/[?#]/)[0]!.replace(/^(\w+:\/\/)[^/]*@/, '$1');
 /** Requests sent by another document, such as an ad, have nothing to do with this screen. */
 const mine = (r: Request, page: Page) => { try { return r.frame() === page.mainFrame(); } catch { return false; } };

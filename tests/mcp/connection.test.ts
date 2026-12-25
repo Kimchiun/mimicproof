@@ -177,3 +177,21 @@ test('The messages follow the language of the config file', async () => {
     assert.deepEqual([r.own.result, /앱에서 온 자료/.test(r.text)], ['열림', true]);
   });
 });
+
+test('An error that can be written nowhere does not keep the program busy for good', async () => {
+  // On a busy computer, it takes a while until the program listens for errors.
+  const later = 'const t = setInterval(() => { if (process.listenerCount("unhandledRejection")) { clearInterval(t); setTimeout(() => { void Promise.reject(new Error("odd")); }, 300); } }, 20)';
+  const own = await Project.create({}), child = spawn(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(later)}`, resolve('src/cli.ts'), 'mcp'], { cwd: own.root, env: { ...process.env, ...own.env }, stdio: ['pipe', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', (d: Buffer) => { out += d.toString(); });
+  child.stderr.destroy();
+  try {
+    const ended = new Promise<string>((done) => { child.on('exit', (code) => { done(`ended with ${code}`); }); });
+    const ask = async (id: number, method: string, params: object) => { child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`); for (let i = 0; i < 1_000 && !out.includes(`"id":${id}`); i++) await wait(10); assert.ok(out.includes(`"id":${id}`), method); };
+    await ask(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'raw', version: '1' } });
+    await wait(1_500);
+    await ask(2, 'tools/list', {});
+    child.stdin.end();
+    assert.equal(await Promise.race([ended, wait(10_000).then(() => 'still running')]), 'ended with 0');
+  } finally { child.kill('SIGKILL'); await own.remove(); }
+});

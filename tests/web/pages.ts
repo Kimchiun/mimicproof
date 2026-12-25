@@ -23,6 +23,8 @@ export async function lab() {
     if (q.url === '/lines') { r.writeHead(200, { 'content-type': 'application/x-ndjson' }); r.write('{}\n'); return; }
     if (q.url!.split('?')[0] === '/quick') { r.end('ok'); return; }
     if (q.url === '/drip') { r.writeHead(200, { 'content-type': 'text/event-stream' }); let n = 0; const t = setInterval(() => { r.write(`data: ${++n}\n\n`); if (n > 5) { clearInterval(t); r.end(); } }, 300); return; }
+    // The answer begins to arrive then, and is complete much later.
+    if (q.url === '/begins') { setTimeout(() => { r.setHeader('content-type', 'application/json'); r.write('{'); setTimeout(() => r.end('}'), 1_400); }, own.wait); return; }
     if (q.url!.split('?')[0] === '/wait') { setTimeout(() => r.end('ok'), own.wait); return; }
     const status = /^\/status\/(\d+)$/.exec(q.url!);
     if (status) { r.writeHead(Number(status[1])); r.end('{}'); return; }

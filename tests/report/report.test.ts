@@ -127,6 +127,16 @@ test('Shows the failed tests first and the ones with something to read before th
   assert.match(file, /5 tests: <span class="no">1 failed<\/span>, <span class="">1 could not be checked<\/span>, <span class="">1 not run<\/span>, <span class="ok">2 passed<\/span>/);
 });
 
+test('Counts what there is to look at in the app apart from the tests that need a change, and shows the app first', () => {
+  const said = { for: 'app', note: 'It said no' } as const, stale = { for: 'test', note: 'It was there before' } as const, note = (...tasks: (typeof said | typeof stale)[]) => ({ notes: tasks.map((t) => t.note), tasks });
+  // The third one has something of both. The last task is only for an AI tool, so the report has nothing about it.
+  const all = run([ran('plain', ['Open the app']), ran('stale', ['Open the app'], undefined, note(stale)), ran('both', ['Open the app'], undefined, note(stale, said)), ran('quiet', ['Open the app'], undefined, { tasks: [{ for: 'test', own: 'Told to an AI tool' }] })]);
+  const text = open(html(all)).replace(/\s+/g, ' ');
+  assert.match(text, /4 tests: 4 passed \(1 to look at in the app ?, 1 where the test needs a change ?\)/);
+  assert.doesNotMatch(text, /Told to an AI tool/);
+  assert.deepEqual(collect(all, hiding(all.ran)).tests.map((t) => t.name.replace(MARKS, '')), ['both', 'stale', 'plain', 'quiet']);
+});
+
 test('Says what was done, where it stopped and how long each step took', () => {
   const file = html(run([ran('Pay', ['Open the app', 'Tap Pay', 'Check Done: visible'], [{ ms: 1_240 }, { ...renamed, ms: 10_020 }])]));
   assert.match(file, /aria-label="3 steps\. It stopped at step 2"/);

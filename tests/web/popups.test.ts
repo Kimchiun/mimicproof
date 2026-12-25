@@ -110,6 +110,35 @@ test('Finds the button of the window by the word on it, although the page has on
   assert.deepEqual(closed(r), [CLOSED]);
 });
 
+/** The page and the window both have an "OK". */
+const COOKIES: Popup = { visible: { text: 'We use cookies' }, tap: { text: 'OK' } }, OK = `<h1>Orders</h1><button onclick="n.textContent='Ordered'">OK</button><p id="n"></p>`;
+const cookies = (js = 'w.remove()') => `<div id="w" role="dialog" style="${FULL};background:#fff">We use cookies <button onclick="${js}">OK</button></div>`, SHUT = 'Closed the window "We use cookies"';
+test('If the page also has what the step looks for, closes the window first, as on a day without it', async () => {
+  const steps = '- tap: OK\n- expect: { visible: Ordered }';
+  passes(await run(OK, steps, [COOKIES]));
+  const r = await run(OK + cookies(), steps, [COOKIES], 3_000);
+  passes(r);
+  assert.deepEqual(closed(r), [SHUT]);
+  stops(await run(OK + cookies(''), steps, [COOKIES]), /"OK" was tapped once, but the window is still there/);
+  // The same if only the word on the button of the window fits.
+  const offer = await run(`<button onclick="n.textContent='Saved'">Save</button><p id="n"></p><div id="w" role="dialog" style="${FULL};background:#fff">${INNER}<button onclick="w.remove()">Close</button><button aria-label="Save 20% now" onclick="S.wrong=1">Save</button></div>`, '- expect: { visible: { role: button, name: Save } }\n- tap: { role: button, name: Save }\n- expect: { visible: Saved }', undefined, 3_000);
+  passes(offer);
+  assert.deepEqual(closed(offer), [CLOSED]);
+});
+test('Leaves the window to a test that uses it', async () => {
+  // What the step looks for is only there.
+  const only = await run('<p>Home</p>' + cookies(), '- tap: OK\n- expect: { visible: Home }\n- expect: { notVisible: We use cookies }', [COOKIES]);
+  passes(only);
+  // The test has just checked the text of the window.
+  const known = await run(OK + cookies(), '- expect: { visible: We use cookies }\n- tap: OK\n- expect: { visible: { text: OK } }\n- expect: { notVisible: We use cookies }\n- expect: { notVisible: Ordered }', [COOKIES]);
+  assert.equal(known.status, 'passed', JSON.stringify(known));
+  assert.deepEqual([closed(only), closed(known)], [[], []]);
+  // But if the window does not have what the next step looks for, it is only in the way.
+  const way = await run(PAGE + `<div id="w" role="dialog" style="${FULL};background:#fff">${INNER}${X}</div>`, `- expect: { visible: Special offer }\n${ORDER}`, undefined, 3_000);
+  passes(way);
+  assert.deepEqual(closed(way), [CLOSED]);
+});
+
 for (const [what, html] of [
   ['a card in a layer over the whole screen', (inner: string) => `<div style="${FULL};background:#0008"><div style="${CARD}">${inner}</div></div>`],
   ['a box with the layer next to it', (inner: string) => `<div><div style="${FULL};background:#0008"></div><div role="dialog" style="position:fixed;inset:200px auto auto 0;width:400px;height:300px;background:#fff">${inner}</div></div>`],

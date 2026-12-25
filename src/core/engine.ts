@@ -1,15 +1,17 @@
 import { say } from '../i18n/index.ts';
-import { plain, reads } from './alike.ts';
-import { added, aftermath, cameUp, cameWith, chunksOf, count, holder, inDialog, inRow, judge, known, linesOf, linesWith, newsIn, only, otherTime, pastOf, replaced, sameLine, sameScreen, saysRefused, screenOf, stands, stays, textOf, toldOf, tookPlace, turned, whereIn, type Came, type Count, type Past, type Screen } from './lines.ts';
+import { plain, reads, numberless } from './alike.ts';
+import { added, aftermath, cameUp, cameWith, chunksOf, count, holder, inDialog, inRow, isOwn, judge, known, linesOf, linesWith, mayRoll, newsIn, only, otherTime, pastOf, picturesIn, replaced, sameLine, sameScreen, saysDoing, saysLeave, saysRefused, saysRule, saysTrouble, screenOf, stands, stays, textOf, toldOf, tookPlace, turned, whereIn, without, type Came, type Count, type Past, type Screen } from './lines.ts';
 import { Asked, NotTested, OpenFailure, ToolError, UsageError } from './errors.ts';
 import { FIELDS, PRESSED, describe, byRow, describeNode, innermost, locate, locateAll, lookalikes, piecesOf, rowName, says, sound, titleOf, wordsOf, type Selector } from './locate.ts';
 import { rowsOf } from './rows.ts';
+import { Saved, wrote } from './saved.ts';
 import { Search } from './search.ts';
 import { dropRest, hideIn, hideTorn, spareFor, traces, withoutPiece } from './secrets.ts';
 import { callsAfter, listening } from './traffic.ts';
+import type { Stale, Task } from './advice.ts';
 import { fateOf } from './taken.ts';
 import { holdsValue, writings } from './written.ts';
-import { closerOf, unlisted, type Popup } from './popups.ts';
+import { closerOf, inPopup, unlisted, type Popup } from './popups.ts';
 import type { Inspection, DeviceEvent, Drawn, AppTarget, Call, Driver, Input, Key, OpenOptions, Option, Point, Rect, Snapshot, UiNode } from './types.ts';
 
 /** Conditions to meet before an action, checked from top to bottom. */
@@ -69,6 +71,10 @@ const SURE_MS = 2_000;
 const TICKING = /\d:\d\d|\d\s*(?:%|(?:s|secs?|seconds?|m|mins?|minutes?|h|hours?)\b|\ucd08|\ubd84|\uc2dc\uac04)/iu;
 /** Words that say that the app is still at it. The Korean and Chinese ones mean: in the middle of, one moment, please wait, received, waiting, loading. A language without its words here is only at risk when the app shows no "..." either. */
 const WORKING = /(?:…|\.{3})\s*$|\b(?:loading|processing|saving|sending|submitting|uploading|updating|working|waiting|queued|pending|in progress|please wait)\b|\uc911(?![\uac00-\ud7a3])|\uc911(?:\uc785\ub2c8\ub2e4|\uc774\uc5d0\uc694|\uc784)|\uc7a0\uc2dc\ub9cc|\uae30\ub2e4\ub824|\uc811\uc218|\ub300\uae30|\ub85c\ub529|\u4e2d(?![\p{L}])/imu;
+/** The same for a comment that others see later. The Korean words mean: approval, review. */
+const JUDGED = /\b(?:approv\w*|moderat\w*|under review|in review)\b|\uc2b9\uc778|\uac80\ud1a0|\uc2ec\uc0ac/iu;
+/** A button that leads to the rest of a list: a page number, or words for "next" or "more". The others are Korean, Japanese and Chinese. */
+const PAGER = /^(?:\d{1,4}|(?:next|older|newer|(?:load|show|see|view) (?:more|all|older|newer)|more)\b.*|\ub2e4\uc74c.*|.*\ub354 ?\ubcf4\uae30.*|.*(?:\ubaa8\ub450|\uc804\uccb4) ?\ubcf4\uae30.*|\u6b21\u3078?|.*\u3082\u3063\u3068.*|\u4e0b\u4e00\u9875|.*\u66f4\u591a.*)$/iu;
 /** Watch a text this long to see how fast it fades out. */
 const SLOW_MS = 100;
 /** A text that people can still see for this long counts as visible, although it is fading out. */
@@ -132,6 +138,10 @@ export function visiblePart(r: Rect, view: Rect): Rect | null {
  */
 interface Act {
   what: string;
+  /** What the field held right after typing, if the driver can tell. */
+  wrote?: string;
+  /** The note to give at the end if the last check that holds is about a field that the app has put away since, so nothing has seen what is there now. */
+  unseen?: string;
   /** When the action started. */
   at: number;
   /** The same by the device's clock. */
@@ -142,10 +152,12 @@ interface Act {
   before?: Snapshot;
   /** Whether it was a tap. Whether typed text went in is checked separately. */
   tapped: boolean;
+  /** When the question that the app asked was answered with no, by both clocks. */
+  declined?: { at: number; clock: number };
   /** How many app log entries there were when the action started. Used to find the alerts that came after it. */
   log: number;
   /** "Visible" and "not visible" checks that must hold on the same screen. */
-  shown: { e: Expectation; /** Text that appeared after the action. It may be a message that goes away by itself. */ grew: boolean; /** The lines on the screen when it was checked. */ raws: string[]; /** The elements that were checked. */ nodes: UiNode[]; /** The lines that came up in one box with it, if they may go away with it. */ box: string[]; /** How it came up. page: with another screen. Missing if the screen before it is not known. */ as?: Came | 'page'; /** Whether it was in a row of a list or a table on such a new screen. */ row?: boolean }[];
+  shown: { e: Expectation; /** Text that appeared after the action. It may be a message that goes away by itself. */ grew: boolean; /** The lines on the screen when it was checked. */ raws: string[]; /** The elements that were checked. */ nodes: UiNode[]; /** The lines that came up in one box with it, if they may go away with it. */ box: string[]; /** How it came up. page: with another screen. Missing if the screen before it is not known. */ as?: Came | 'page'; /** Whether it was in a row of a list or a table on such a new screen. */ row?: boolean; /** What came up with it in a row of a list or in a part of the page. */ added?: Added }[];
   gone: Selector[];
   /** Text confirmed as visible after this action. */
   told: Told[];
@@ -156,6 +168,10 @@ interface Act {
   seen: boolean;
   /** Whether anything at all has been checked. */
   checked: boolean;
+  /** A check has told already that an earlier run may have saved it. */
+  stale?: 'all' | 'ai';
+  /** Which tap it was, counted from the start of the test. */
+  deed?: number;
   /** The name of the step, if the screen was scrolled after the action. */
   swiped?: string;
   /** Whether some check holds now that did not hold before the action. */
@@ -172,18 +188,21 @@ interface Act {
   broken?: boolean;
 }
 
+/**
+ * Something new in a list or in the page. typed: what the test has typed and is in it. pending: it says that it is not there to stay, such as "Uploading". listed: it is one of a list.
+ * rest: the lines besides it. then: the lines from before it came up. pictures: how many there were besides it. within: the ids of what was around it.
+ */
+interface Added { typed: string[]; pending: boolean; listed: boolean; rest: string[]; then: readonly string[]; pictures: number; within: string[] }
+
 /** What the test has seen and typed between opening the app and opening it again. */
-interface Visit { /** The screens right before each action. */ screens: Seen[]; typed: Typed[]; params: string }
+interface Visit { /** The screen when the app had opened. whole: nothing was on its way any more. */ first?: { snap: Snapshot; at: number; whole: boolean }; /** The screens right before each action. */ screens: Seen[]; typed: Typed[]; params: string }
 /** whole: every request of the app had been answered by then, so nothing was missing on the screen. */
-interface Seen { snap: Snapshot; raws: string[]; whole: boolean }
-/** at: how many screens there were before the text was typed or chosen. */
-interface Typed { text: string; at: number }
-/** Whether a text has another one in it that was typed. "12000" may come back as "12,000", but "2" is not in "12". */
-const wrote = (text: string, typed: string): boolean => {
-  const bare = (s: string) => plain(s).toLowerCase().replace(/[\s,-]/g, ''), all = bare(text), one = bare(typed), digit = /\d/;
-  for (let i = one ? all.indexOf(one) : -1; i >= 0; i = all.indexOf(one, i + 1)) if (!(digit.test(one[0]!) && digit.test(all[i - 1] ?? '')) && !(digit.test(one.at(-1)!) && digit.test(all[i + one.length] ?? ''))) return true;
-  return false;
-};
+/** age: how long after the app was opened. */
+interface Seen { snap: Snapshot; raws: string[]; whole: boolean; age: number }
+/** A line that came up. ms: for how long it was there. up: since when it is there now. last: when it came up last. alert: it is a message, not a part of the page. spot: its place in the page. within: the ids of what is around it. fine: the app has done the work after all, or the line may only have been scrolled out of view. */
+interface Line { ms: number; up?: number; last: number; alert?: boolean; spot?: number; within?: string[]; fine?: boolean }
+/** at: how many screens there were before the text was typed or chosen. chosen: it is one of the options of the app. */
+interface Typed { text: string; at: number; chosen?: true; /** What a note says must not depend on it. */ secret?: true }
 
 const noAct = (): Act => ({ what: '', at: performance.now(), clock: Date.now(), over: Date.now(), tapped: false, log: 0, shown: [], gone: [], told: [], left: [], faded: new Set(), seen: false, checked: false, changed: true });
 
@@ -261,6 +280,12 @@ export class App {
   readonly timeoutMs: number;
   /** Things that could not be confirmed. The report shows them as they are. */
   readonly notes: string[] = [];
+  /** What is left to do about some of the notes. */
+  readonly tasks: Task[] = [];
+  /** Checks that hold because of a value that an earlier run may have saved. */
+  readonly stale: Stale[] = [];
+  /** The number of the step that is running. While waiting for late answers, the one that the check belongs to. */
+  at = 0;
   /** The value typed or compared in the step that just finished. Never a secret value. */
   detail?: string;
   /** What people see as the name of the field that the step typed into. */
@@ -305,7 +330,7 @@ export class App {
   /** Since the app was opened last. */
   private visit: Visit = { screens: [], typed: [], params: '' };
   /** A note about an action that is held back, since the app is opened again right after it. visit: the time before that. */
-  private owed?: { note: string; visit: Visit };
+  private owed?: { note: string; visit: Visit; deed?: number; outdone?: 'all' | 'ai' };
   /** The step that is running, and a promise that resolves when it ends. */
   private running?: { what: string; done: Promise<unknown> };
   private readonly secretTexts: Map<string, string[]>;
@@ -316,6 +341,19 @@ export class App {
   private before?: Set<string>;
   /** The text that has come up since the last tap: when it was first seen, for how long it was there, and since when it is there now. */
   private readonly came = new Map<string, { at: number; ms: number; up?: number }>();
+  /** The same for whole lines. An error with a close button is one line, but no text of its own. absent: lines from before the tap that have been gone since then. last: when it came up last. */
+  private lines?: { before: Set<string>; absent: Set<string>; came: Map<string, Line> };
+  /** The words that the test has found on the screen since the last tap, and those that must not be there. */
+  private expected: string[] = [];
+  private unwanted: string[] = [];
+  /** How many taps there were. */
+  private deeds = 0;
+  /** The last step that did something to the app. typed: it was typing, and apps check a text while it is typed. */
+  private deed = { what: '', at: 0, typed: false };
+  /** Notes that come last: if nothing in the test could be confirmed, the first note says why. */
+  private readonly asides: string[] = [];
+  /** Finds what may only be on the screen because an earlier run has saved it. */
+  private readonly saved = new Saved(KEPT, (snap, e) => { const all = this.agreeing(snap, e); return e.count === undefined || all.length === e.count ? all : []; }, (s) => this.hideKnown(s) !== s);
   /** The last screen that was read for that. */
   private followed?: number;
   /** The last element tapped. Checkboxes and fields are left out, since tapping them does not change any text. */
@@ -389,10 +427,12 @@ export class App {
       this.whole();
       this.frozen = false;
       this.fresh = undefined;
-      this.before = undefined;
+      this.tellTrouble();
+      this.before = this.lines = undefined;
       this.presses = [];
       const { params = {} } = options, { visit } = this;
       this.start(say().step.open, false, undefined, { opening: true });
+      this.saved.opened();
       this.visit = { screens: [], typed: [], params: JSON.stringify(params) };
       // Another page of the app may have the text without anything having been saved.
       if (visit.params !== this.visit.params) this.settleUp();
@@ -406,6 +446,7 @@ export class App {
       this.act.at = performance.now();
       this.begin();
       await this.settle();
+      if (this.now) this.visit.first = { snap: this.now, at: performance.now(), whole: !this.driver.calls || !callsAfter(this.driver.calls(), 0).waiting.length };
     }, true);
   }
   private opened = false;
@@ -417,6 +458,7 @@ export class App {
     return this.step(doing('type', sel), () => {
       if (options.secret) { this.secrets.push(sel); this.hide(text); }
       return this.edit(sel, 'type', (node) => {
+        this.masked = options.secret === true || node.secure === true;
         // Keep a password out of the records even if it is written directly in the file.
         if (node.secure) this.hide(text);
         this.detail = options.secret || node.secure ? say().hidden : text;
@@ -463,7 +505,8 @@ export class App {
         this.from(was, log);
         this.pressed = this.unheard = undefined;
         this.start(say().step.choose(Object.values(sel).join(' '), under === undefined ? option : `${under} > ${option}`), true, was, { log, clock });
-        this.visit.typed.push({ text: option, at: this.visit.screens.length });
+        this.visit.typed.push({ text: option, at: this.visit.screens.length, chosen: true });
+        this.saved.type(n, option, clock, { step: this.at, deeds: this.deeds });
         if (r.kind === 'unknown') this.notes.push(m.unsureTap(describe(sel), r.why));
         return { ok: true };
       });
@@ -534,6 +577,7 @@ export class App {
           this.reached = true;
           await asks.answer(answer === 'accept');
           this.act.calm = answer === 'dismiss';
+          this.act.declined = answer === 'dismiss' ? { at: performance.now(), clock: Date.now() } : undefined;
           break;
         }
         if (alert) {
@@ -560,13 +604,15 @@ export class App {
     for (const p of before ? this.presses : []) { const fresh = p.worked ? [] : freshly(before!, p.state); if (fresh.length && !fresh.some((s) => WORKING.test(s))) p.worked = true; }
     const last = before ?? this.now;
     if (last) {
+      this.saved.before(last, clock);
       this.trail.push(screenOf(last, this.asTold(last)));
       this.lasting.push(this.withoutToasts(last) ?? this.trail.at(-1)!);
       this.read.push(this.asTold(last));
       for (let i = this.read.length - 1, sum = 0; i >= 0 && this.read[i]; i--) if ((sum += this.read[i]!.nodes.length) > KEPT) this.read[i] = undefined;
     }
-    if (before) this.visit.screens.push({ snap: before, raws: linesOf(before).map((l) => l.raw), whole: this.driver.calls ? !callsAfter(this.driver.calls().filter((c) => c.at < clock).map((c) => (c.done !== undefined && c.done > this.readAt ? { ...c, done: undefined } : c)), 0).waiting.length : before.settled });
+    if (before) this.visit.screens.push({ snap: before, raws: linesOf(before).map((l) => l.raw), whole: this.driver.calls ? !callsAfter(this.driver.calls().filter((c) => c.at < clock).map((c) => (c.done !== undefined && c.done > this.readAt ? { ...c, done: undefined } : c)), 0).waiting.length : before.settled, age: this.visit.first ? performance.now() - this.visit.first.at : 0 });
     this.act = { ...noAct(), what, before, tapped, log, clock, changed: before === undefined };
+    if (tapped) { this.act.deed = ++this.deeds; this.tellTrouble(); this.expected = []; this.unwanted = []; this.deed = { what, at: performance.now(), typed: false }; }
   }
   /** Only the part we look at has moved. What was seen before may no longer be on the screen. */
   private shift(): void { this.act.shown = []; this.act.gone = []; }
@@ -604,7 +650,7 @@ export class App {
       if (tapped && !changed && !calm && checked && !ended) {
         this.settleUp();
         // The checks may only wait until the app has saved. What comes after opening it again can still tell whether it has.
-        this.owed = { note: m.alreadySo(what), visit: this.visit };
+        this.owed = { note: m.alreadySo(what), visit: this.visit, deed: this.act.deed, outdone: this.act.stale };
         if (!opening) this.settleUp();
       }
       this.notes.push(...[...faded].map(m.faded));
@@ -612,7 +658,7 @@ export class App {
   }
   /** Tells what was left open until the app was opened again, if nothing has shown since that the action has worked. */
   private settleUp(): void {
-    if (this.owed) this.notes.push(this.owed.note);
+    if (this.owed) { this.notes.push(this.owed.note); this.tasks.push({ for: 'test', note: this.owed.note, deed: this.owed.deed, outdone: this.owed.outdone }); }
     this.owed = undefined;
   }
   /**
@@ -626,21 +672,28 @@ export class App {
     // Whatever is done after opening the app again may change it as well. Going to another page does not.
     if (act.before && !turned(linesOf(act.before).map((l) => l.raw), now)) return;
     if (e.notVisible) { if (!visit.typed.length && screens.some((s) => same(s) && present(s.snap, e.notVisible!).length > 0)) this.owed = undefined; return; }
-    const sel = e.visible!, words = [e.value, e.text, sel.text, sel.name], has = (t: Typed) => words.some((w) => w !== undefined && wrote(w, t.text)), own = typed.filter(has);
+    const sel = e.visible!, words = [e.value, e.text, sel.text, sel.name], has = (t: Typed) => !t.secret && words.some((w) => w !== undefined && wrote(w, t.text)), own = typed.filter(has);
     if (visit.typed.length && (!own.length || visit.typed.some(has))) return;
-    const then = own.length ? screens.slice(0, Math.max(...own.map((t) => t.at))) : screens, holds = (s: Seen) => { const n = this.agreeing(s.snap, e).length; return e.count === undefined ? n > 0 : n === e.count; };
+    const then = own.length ? screens.slice(0, Math.max(...own.map((t) => t.at))) : screens, holds = (snap: Snapshot) => { const n = this.agreeing(snap, e).length; return e.count === undefined ? n > 0 : n === e.count; };
     // For the state of an element, it is enough that the element was there in another state.
-    const facts = e.count === undefined && [e.value, e.text, e.checked, e.enabled].some((f) => f !== undefined), had = then.filter((s) => (facts ? locate(s.snap, sel).some((n) => n.visible) : s.whole && same(s)));
-    if (had.length && !(own.length || !(facts || e.count !== undefined) ? then : had.slice(0, 1)).some(holds)) this.owed = undefined;
+    const facts = e.count === undefined && [e.value, e.text, e.checked, e.enabled].some((f) => f !== undefined);
+    // An app may look ready before it even asks for what it has saved. If this only came up some time after that, a screen before the action may have been without it for the same reason. Unless it was there for as long, or already had more on it than the app shows at first.
+    const { first } = visit, late = first?.whole && !holds(first.snap) ? performance.now() - first.at : 0, start = new Set(late ? linesOf(first!.snap).map((l) => numberless(l.raw)) : []);
+    const loaded = (s: Seen) => s.age >= late || linesOf(s.snap).some((l) => !FIELDS.has(l.node.role) && !start.has(numberless(l.raw)) && !TICKING.test(l.raw));
+    const had = then.filter((s) => loaded(s) && (facts ? locate(s.snap, sel).some((n) => n.visible) : s.whole && same(s)));
+    if (had.length && !(own.length || !(facts || e.count !== undefined) ? then : had.slice(0, 1)).some((s) => holds(s.snap))) this.owed = undefined;
   }
   /** Ends the test. Reasons why it cannot be called a pass are left in flaws. */
   finish(failed = false): void {
     this.unpicked();
     const missing = this.missing();
     if (missing) this.flaws.push(missing.message);
+    if (!failed) this.tellTrouble();
+    if (!failed && this.act.unseen && !this.notes.includes(say().engine.newScreen(this.act.what))) this.notes.push(this.act.unseen);
     this.close(failed && this.act.broken);
     this.settleUp();
     this.act = noAct();
+    this.notes.push(...new Set(this.asides.splice(0)));
   }
 
   swipe(direction: 'up' | 'down' | 'left' | 'right'): Promise<void> { return this.step(say().step.swipe(direction), async () => {
@@ -733,6 +786,8 @@ export class App {
   redactEvent({ message, cut }: DeviceEvent): string { return hideTorn(this.hideKnown(message), this.secretTexts.keys(), cut); }
   /** The same for the words of the test. What an AI tool has written itself comes back the way it was. */
   tell(s: string): string { return this.noPiece(this.secretPattern ? hideIn(s, this.secretPattern, this.said) : s); }
+  /** What was typed last is a secret. */
+  private masked = false;
   /** What this test has typed into each field. */
   private readonly filled = new Map<string, string>();
   /** The screens that asTold has made, and how many secrets it knew then. */
@@ -803,19 +858,49 @@ export class App {
     });
   }
 
-  /** still: it has to be the same as before the action, also after all answers have come. */
-  private async expectShown(e: Expectation, sel: Selector, still = false): Promise<void> {
+  /** Checks that went on without the answer of the server. seen: the screen on which each was as expected. */
+  private late: { step: number; act: Act; e: Expectation; sel: Selector; seen: Snapshot; note: string }[] = [];
+  /** Whether there are such checks about the last action. */
+  get unanswered(): boolean { return this.late.some((o) => o.act === this.act); }
+  /** At the end of the test, no later step can miss a short message any more. So wait for the answer now, unless another action has come since. All checks together get the time of one step. */
+  async answers(): Promise<void> {
+    const by = performance.now() + this.timeoutMs, last = this.now, late = this.late.splice(0).filter((o) => o.act === this.act);
+    for (const o of late) await this.step(doing('check', o.sel), () => {
+      this.at = o.step;
+      this.notes.splice(this.notes.indexOf(o.note), 1);
+      return this.expectShown(o.e, o.sel, false, o.seen, by);
+    });
+    if (last && this.now && await this.unseen(last, this.now, late.map((o) => o.e))) this.notes.push(say().engine.newScreen(this.act.what));
+  }
+  /**
+   * Whether the app has done something with the answer that no check has seen: it has gone on, or it has taken the field away, locked it or put something over it. last: the screen of the last check. checked: what was as expected before the answer.
+   * There are far too many ways to say that something was not saved to know them all, so everything counts but a short "Saved". A clock and a number that goes up say nothing.
+   */
+  private async unseen(last: Snapshot, now: Snapshot, checked: readonly Expectation[]): Promise<boolean> {
+    const [then, here] = [last, now].map((s) => linesOf(s).map((l) => l.raw)) as [string[], string[]], came = newsIn(then, here).map(textOf), left = newsIn(here, then).map(textOf);
+    if (turned(then, here) || came.some((t) => saysTrouble(t) && !(saysRefused(t) && saysRule(t)))) return true;
+    // "You are offline. Saved on this device only" says more than that.
+    if (came.some((t) => saysDoing(t) && !WORKING.test(t) && t.split(/\s+/).length <= 6 && !/[.!?\u3002]\s*\S/u.test(t.replace(/\d[.:]\d/g, '')))) return false;
+    if ([...came, ...left].some((t) => !TICKING.test(t))) return true;
+    const open = (s: Snapshot, e: Expectation) => this.agreeing(s, e).some((n) => n.enabled);
+    for (const e of checked) if (open(last, e) && (!open(now, e) || !(await this.shows(now, e)).check.ok)) return true;
+    return false;
+  }
+  /** still: it has to be the same as before the action, also after all answers have come. first: it was as expected on this screen, and now the answer counts. by: until when it is waited for. */
+  private async expectShown(e: Expectation, sel: Selector, still = false, first?: Snapshot, by = Infinity): Promise<void> {
     const { act } = this, start = performance.now(), m = say().engine;
     if (still && !act.before) throw new UsageError(m.stillNeedsAction);
     if (still && !this.agreeing(act.before!, e).length) throw new StepFailure(doing('check', sel), 'matches', m.notBefore(describe(sel), act.what), new Map(), performance.now() - start);
     /** Since when it is there with nothing left to wait for. */
-    let held: number | undefined, late: string | undefined;
-    /** The state before the action, if the action has changed it. seen: the first screen on which it was as expected. busy: when an answer was still missing. */
+    let held: number | undefined, late: string | undefined, asked: { at: number; to: string } | undefined;
+    /** The state before the action, if the action has changed it. seen: the first screen on which it was as expected. busy: when an answer was still missing. cut: it is not waited for, since the app has said something. */
     const was = still ? undefined : this.stateBefore(e);
-    let seen: Snapshot | undefined, busy = 0;
+    /** The app was told not to do it, so what was there before has to stay. since: from when on it is watched. */
+    const kept = !still && !first && act.declined !== undefined && act.before !== undefined && (e.count === undefined ? this.agreeing(act.before, e).length > 0 : this.agreeing(act.before, e).length === e.count);
+    let since = kept ? act.declined!.at : undefined, seen = first, busy = first ? Date.now() : 0, cut = false;
     /** at: when it was as before the action again. read: when the last screen since then was read. moved: other text is gone, too, so the app may have moved on. refused: the app says that it could not save. */
     let back: { at: number; read?: number; moved?: boolean; refused?: boolean } | undefined;
-    let sure = false, notes: string[] = [], passed = false;
+    let sure = false, notes: string[] = [], passed = false, away = false;
     /** What to look for in toasts. There is nothing else to check about one, and nothing stays in one. */
     const words = !still && Object.values(e).filter((v) => v !== undefined).length === 1 ? plainWords(sel) : undefined;
     // Some tests wait for something to go away and then come back.
@@ -823,13 +908,16 @@ export class App {
     const pale: Fading = new Map();
     await this.until(doing('check', sel), async (snap) => {
       const r = await this.shows(snap, e, pale);
+      away = !r.check.ok;
       // Once it was as expected, that is what counts, also if the app has put it away since.
       if (r.check.ok || !seen) ({ sure, notes } = r);
       // A toast goes away whether the app is done or not. It may have come up and gone while the test was looking at something else.
       passed = !r.check.ok && words !== undefined && ['exists', 'visible', 'matches'].includes(r.check.condition) && this.toasted((t) => reads(t, words)) !== undefined;
       if (passed) { sure = true; notes = []; } else if (!r.check.ok) {
-        held = undefined;
+        held = since = undefined;
         if (!seen) return r.check;
+        // The app may put away what is done, but not everything. While it goes to another page, there may be nothing for a moment.
+        if (snap.blank) return { ...r.check, detail: `${r.check.detail}\n  ${m.wentBlank}` };
         // It has gone back to what it was. If the element is not there any more, the app may have put away what is done.
         const n = this.agreeing(snap, stateless(e)).find((n) => stateOf(n, e) === was);
         if (n) {
@@ -849,25 +937,44 @@ export class App {
       } else back = undefined;
       // What was confirmed as gone must still be gone on this screen.
       for (const gone of act.gone) { const back = await this.gone(snap, gone, { spot: '' }); if (!back.ok && back.settles === undefined) return no('matches', m.cameBack(describe(gone), describe(sel))); }
-      if (!still) {
+      if (!still && !kept) {
         if (was === undefined) return { ok: true };
         seen ??= snap;
         const now = Date.now();
-        late = this.driver.calls && callsAfter(this.driver.calls(), act.clock).waiting[0]?.to;
-        if (late !== undefined) busy = now;
+        const { waiting = [], sent = [] } = this.driver.calls ? callsAfter(this.driver.calls(), act.clock) : {}, needed = performance.now() >= by ? undefined : waiting.find((c) => !(first && now - (c.begun ?? c.at) > SETTLE_MS && listening(c, sent, false)));
+        // At the end of the test, a connection that the tap has opened to hear the news is not waited for: its answer may never come. If it is the only request, it may be what saves, so it is. The note stays. An answer that has just begun to arrive gets the time to be complete.
+        const quiet = first !== undefined && needed === undefined;
+        asked = needed ?? waiting[0] ?? asked;
+        late = (needed ?? waiting[0])?.to;
+        if (late !== undefined && !quiet) busy = now;
+        // The answer may have come after this screen was read. So the screen has to be from after the answer, not only from after the last look at the requests.
+        // The time of a request is a little more exact once it is answered, so take the nearest one.
+        const came = busy && asked ? sent.filter((c) => c.to === asked!.to).sort((a, b) => Math.abs(a.at - asked!.at) - Math.abs(b.at - asked!.at))[0]?.done ?? 0 : 0;
         // What the app says now may be gone by the time the answer comes, and the next step may need it: "Saved [Undo]". So do not wait any longer then.
-        const said = late === undefined ? undefined : this.spoke(e.value), done = late === undefined || said !== undefined, end = Math.max(act.over + BACK_MS, said !== undefined ? said + ANSWERED_MS : busy && busy + ANSWERED_MS);
+        const said = late === undefined || first ? undefined : this.spoke(e.value), done = late === undefined || said !== undefined || quiet, end = Math.max(act.over + BACK_MS, said !== undefined ? said + ANSWERED_MS : busy && Math.max(busy, came) + ANSWERED_MS);
+        cut = said !== undefined;
         // Finding out whether something covers it can take longer than that. So what counts is when the screen was read, not what time it is now.
         return done && this.readAt >= end ? { ok: true } : { ...no('matches'), settles: '', until: performance.now() + (done ? end - now : POLL_MS) };
       }
       // A list that is fetched again may be gone for a moment, so only what is there after the last answer counts.
-      const now = performance.now(), waiting = this.driver.calls ? callsAfter(this.driver.calls(), act.clock).waiting : [];
+      const now = performance.now(), waiting = this.driver.calls ? callsAfter(this.driver.calls(), kept ? act.declined!.clock : act.clock).waiting : [];
       late = waiting[0]?.to;
-      held = waiting.length ? undefined : held ?? now;
+      // As above: "Nothing was deleted" may be gone by the time the answer comes, and the next step may need it.
+      if (kept && waiting.length && now - act.declined!.at >= NEWS_MS && this.spoke(e.value) !== undefined) return r.check;
+      if (waiting.length) since = undefined;
+      held = waiting.length ? undefined : held ?? since ?? now;
       return held !== undefined && now - held >= NEWS_MS ? r.check : { ...no('matches'), settles: '', until: held === undefined ? now + POLL_MS : held + NEWS_MS };
     }, () => sel, lookedFor(sel));
-    if (late !== undefined) this.notes.push(m.stillWaiting(describe(sel), late));
+    this.tellShownAs(sel);
+    if (late !== undefined) {
+      const note = m.stillWaiting(describe(sel), late, ((performance.now() - (first ? by - this.timeoutMs : start)) / 1000).toFixed(1));
+      this.notes.push(note);
+      if (cut) this.late = [...this.late.filter((o) => o.act === act), { step: this.at, act, e, sel, seen: seen!, note }];
+    }
     if (back?.moved) this.notes.push(m.movedOn(describe(sel)));
+    if (first) return;
+    // A later check that holds has seen what the app has done with the answer.
+    act.unseen = away && !passed && e.value !== undefined && act.wrote !== undefined ? m.putAway(act.what) : undefined;
     if (still) { act.calm = true; this.remark = m.onlyStill; }
     this.notes.push(...notes);
     if (sure) this.proven++;
@@ -880,6 +987,14 @@ export class App {
     const now = seen ?? this.now!;
     this.valued(e, now);
     this.proves(e, now);
+    const left = still ? [] : this.saved.stale(e, now, this.driver.calls?.());
+    for (const { text, step, deeds, field, sure, alone, stays, start } of left) this.stale.push({ what: describe(sel), alone, stays, start, ...(e.value !== undefined && { echoes: deeds + 1 }), text, typed: step, checked: this.at, back: field !== undefined && locate(now, field, true).some((n) => n.visible && n.editable), sure });
+    if (left.length) {
+      // Both say that this run does not show whether it was saved. This one says how to find out. An AI tool gets it more often than people do, so for the two of them the other one is left out apart.
+      act.stale = act.stale === 'all' || left.some((s) => s.sure) ? 'all' : 'ai';
+      const saving = new Set(left.map((s) => s.deeds + 1)), other = [this.owed, ...this.tasks].find((t) => t?.deed !== undefined && saving.has(t.deed));
+      if (other && other.outdone !== 'all') other.outdone = act.stale;
+    }
     this.saw(e, still ? now : await this.arrived(e, now));
   }
 
@@ -897,9 +1012,9 @@ export class App {
     const old = new Set([...this.texts(before), ...this.texts(seen)]);
     return [...this.texts(now)].some((t) => !old.has(t) && saysRefused(t));
   }
-  /** Since when there is something new on the screen that the app says about the action, by the device's clock. A number that goes up, "Saving…" and the typed text itself say nothing yet. */
+  /** Since when there is something new on the screen that the app says about the action, by the device's clock. A number that goes up, "Saving…" and the typed text itself say nothing yet. Neither does a line with that text in it, but how long an AI tool waits must not tell it which words are in a longer text. */
   private spoke(typed = ''): number | undefined {
-    const old = new Set([...this.texts(this.act.before!)].map(numberless)), at = [...this.came].filter(([t, c]) => c.up !== undefined && !old.has(numberless(t)) && !WORKING.test(t) && !wrote(t, typed)).map(([, c]) => c.at);
+    const old = new Set([...this.texts(this.act.before!)].map(numberless)), at = [...this.came].filter(([t, c]) => c.up !== undefined && !old.has(numberless(t)) && !WORKING.test(t) && (this.forAi ? whereIn(t, typed) !== 'alone' : whereIn(t, typed) === 'none')).map(([, c]) => c.at);
     return at.length ? Math.min(...at) - performance.now() + Date.now() : undefined;
   }
   /** What the app has sent since the action, up to a moment after it took the choice back. last: when the last answer came, by the device's clock. open: some have no answer yet. */
@@ -933,7 +1048,7 @@ export class App {
     const { act } = this, had = act.before ? this.agreeing(act.before, e) : [], was = had.length, nodes = this.agreeing(snap, e), grew = act.before !== undefined && nodes.length > was, raws = linesOf(snap).map((l) => l.raw);
     act.seen = act.checked = true;
     if (e.visible!.row !== undefined && nodes.length) this.sawInRow(snap, e.visible!);
-    for (const text of [e.visible!.text, e.visible!.name, e.text]) if (text) act.told.push({ text, fresh: act.before === undefined || grew });
+    for (const text of [e.visible!.text, e.visible!.name, e.text]) if (text) { act.told.push({ text, fresh: act.before === undefined || grew }); this.expected.push(text); }
     act.changed ||= e.count === undefined ? was !== 1 : was !== e.count;
     // The "Pricing" link brought "Our prices" into view from outside the screen.
     act.changed ||= act.jumped === true && !this.inView(act.before!, e) && this.inView(snap, e);
@@ -944,8 +1059,35 @@ export class App {
     // Many apps go back to the list after "Save" and show "Saved" there. The message is only a small part of the new screen.
     const page = came && (came.as === 'message' ? other && came.lines.length * 2 > raws.length : other || (grew && !kept && nodes.some((n) => n.role === 'heading'))), as = page ? 'page' : came?.as;
     // Nobody can expect a toast to be there still when something else is checked.
-    if (!nodes.length || nodes.some((n) => !n.toast)) act.shown.push({ e, grew, raws, nodes, box: [...(page ? linesWith(snap, nodes).map((l) => l.raw) : came?.lines ?? []), ...inDialog(snap, nodes)], as, row: page && inRow(snap, nodes) });
+    if (!nodes.length || nodes.some((n) => !n.toast)) act.shown.push({ e, grew, raws, nodes, box: [...(page ? linesWith(snap, nodes).map((l) => l.raw) : came?.lines ?? []), ...inDialog(snap, nodes)], as, row: page && inRow(snap, nodes), added: came && from && !page ? this.addedAs(came, raws, from) : undefined });
     if (kept) this.raised.push(e.visible!);
+  }
+  /** The app has lost a row. If it was right to go, the test can say so. */
+  private notKept(sel: Selector): string {
+    const m = say().engine, all = Object.entries(sel).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}: ${flow(this.redact(String(v)))}`);
+    return `${m.notKept(describe(sel))}\n  ${m.rowEither(`- expect: { notVisible: ${sel.text !== undefined && all.length === 1 ? flow(this.redact(sel.text)) : `{ ${all.join(', ')} }`} }`)}`;
+  }
+  private addedAs({ lines, as, listed, pictures, within }: ReturnType<typeof cameWith>, raws: readonly string[], then: readonly string[]): Added | undefined {
+    if (as === 'message' || (as === 'line' && !listed)) return undefined;
+    const typed = [...new Set(this.visit.typed.filter((t) => !t.chosen && !t.secret && lines.some((raw) => isOwn(raw, t.text))).map((t) => t.text))], rest = [...raws];
+    for (const raw of lines) { const i = rest.indexOf(raw); if (i >= 0) rest.splice(i, 1); }
+    const own = lines.map((raw) => typed.reduce((s, t) => s.replaceAll(plain(t), ' '), textOf(raw)));
+    return { typed, pending: own.some((s) => WORKING.test(s) || JUDGED.test(s)), listed, rest, then, pictures, within };
+  }
+  /**
+   * What has become of a row or a part of the page that was checked and is gone. lost: it had what the test has typed, that is nowhere else, and the rest of the screen is as if it had never been there. So the app has not kept it.
+   * moved: something else came up instead, or what was typed is still there. The app has gone on. unclear: nobody can tell, since jobs that are done go away as well, and a new comment may be on the next page of the list. rolled: it would count as lost, but the list has more rows than can be seen, and it may be one of those.
+   */
+  private fate({ as, added, raws }: Act['shown'][number], snap: Snapshot): 'lost' | 'rolled' | 'moved' | 'unclear' | undefined {
+    if (!added) return undefined;
+    const now = linesOf(snap).map((l) => l.raw), { typed, pending, listed, rest, then } = added, { news, same } = without(raws, rest, then, now, (t) => TICKING.test(t)), more = news || picturesIn(snap) > added.pictures;
+    // It is still there if it stands by itself, or if it is a word of a line that has come up since. That a longer text from before has the same word shows nothing about the row, and the result would tell which words are in that text.
+    const told = this.asTold(snap), there = typed.length ? screenOf(snap, told) : undefined, had = new Set([...rest, ...then].map((raw) => numberless(textOf(raw)))), fresh = toldOf(linesOf(snap).filter((l) => !had.has(numberless(textOf(l.raw)))), told).map(textOf);
+    const kept = typed.some((t) => this.counted(there!, t).alone.size > 0 || fresh.some((line) => whereIn(line, t) !== 'none')), paged = snap.nodes.some((n) => n.visible && PRESSED.has(n.role) && PAGER.test(plain(n.text ?? n.name ?? '')));
+    if (typed.length && !kept && listed && same && !more && !pending) return paged ? 'unclear' : mayRoll(snap, added.within) ? 'rolled' : 'lost';
+    if (as === 'line') return undefined;
+    // An AI tool must not learn from a note whether what it has typed is a word of a text that came up.
+    return more && (kept || pending || !typed.length || this.forAi) ? 'moved' : 'unclear';
   }
   /** The last screen without the words, right before they came up. */
   private beforeIt(words: string): Screen | undefined {
@@ -1003,14 +1145,19 @@ export class App {
         if (this.agreeing(snap, s.e).length) continue;
         const what = describe(s.e.visible!), now = linesOf(snap).map((l) => l.raw);
         // No app that works ends on a screen without anything on it. A film that hides its title still shows a picture.
-        if (snap.blank) { missing ??= `${m.notTogether(what)}\n  ${m.nothing}`; continue; }
+        // The same if only the picture behind the page is left of a screen that had more on it before the text came up. It may be all of a new screen, such as the last one of a film.
+        if (snap.blank && !(snap.blank === 'picture' && s.as === 'page')) { missing ??= `${m.notTogether(what)}\n  ${snap.blank === 'picture' ? m.onlyBehind : m.nothing}`; continue; }
+        const fate = this.fate(s, snap);
+        if (fate === 'lost') { missing ??= this.notKept(s.e.visible!); continue; }
+        if (fate === 'moved') continue;
+        if (fate === 'rolled') { faded.push(what); continue; }
         // A new message may go away by itself, and an app may move on after "Saved".
         if (s.as === undefined || s.as === 'message' || s.as === 'line') continue;
         // The same goes for a line of a new screen, such as "Welcome, Kim", if the rest of that screen stays or something else comes up.
         if (s.as === 'page' && (newsIn(s.raws, now).length || (!s.row && stays(s.raws.filter((raw) => !s.box.includes(raw)), now)))) continue;
         // A new row may be a comment that was lost, or "Making the report" in a list of jobs that is done now. The screen looks the same, so say it and leave it to people.
         faded.push(what);
-      } else { const { e } = s, { check } = await this.shows(snap, e); if (check.ok || check.settles !== undefined) still++; else if (this.fades(s, snap)) faded.push(describe(e.visible!)); else { under ??= check.under; missing ??= `${m[check.condition === 'unique' ? 'severalNow' : 'notTogether'](describe(e.visible!))}\n  ${snap.blank ? m.nothing : check.detail}`; } }
+      } else { const { e } = s, { check } = await this.shows(snap, e); if (check.ok || check.settles !== undefined) still++; else if (!this.agreeing(snap, e).length && this.fate(s, snap) === 'lost') missing ??= this.notKept(e.visible!); else if (this.fades(s, snap)) { if (this.fate(s, snap) !== 'moved') faded.push(describe(e.visible!)); } else { under ??= check.under; missing ??= `${m[check.condition === 'unique' ? 'severalNow' : 'notTogether'](describe(e.visible!))}\n  ${snap.blank ? (snap.blank === 'picture' ? m.onlyBehind : m.nothing) : check.detail}`; } }
       act.faded = new Set(act.before === undefined && still ? [] : faded);
       // After opening the app all text is new, so we cannot tell which of it is a passing message. It is enough if one of them is still there.
       if (missing !== undefined && !(act.before === undefined && still)) { held = undefined; absent = act.shown[0]?.e.visible; return { ...no('matches', missing), under }; }
@@ -1024,6 +1171,7 @@ export class App {
     if (left) act.left.push(left);
     act.changed ||= present(act.before!, sel).length > 0;
     act.gone.push(sel);
+    this.unwanted.push(...[sel.text ?? sel.name].filter((w) => w !== undefined));
     this.proves({ notVisible: sel }, this.now!);
     act.checked = true;
     act.alone ??= this.offer(sel, this.now!);
@@ -1200,9 +1348,23 @@ export class App {
   private async inFront(snap: Snapshot, sel: Selector, toPress = false): Promise<Snapshot> {
     const hits = locate(snap, sel, toPress).filter((n) => n.visible), all = sel.name === undefined ? hits : locateAll(snap, sel, toPress).filter((n) => n.visible);
     // All that are really called "Save" may be behind the window, with a button in it that only shows this word.
-    return await this.onlyFront(snap, sel, hits) ?? (all.length > hits.length ? await this.onlyFront(snap, sel, all) : undefined) ?? snap;
+    const exact = await this.onlyFront(snap, sel, hits), front = exact ?? (all.length > hits.length ? await this.onlyFront(snap, sel, all) : undefined);
+    this.shownAs = undefined;
+    // A window that the config file lists is closed first.
+    if (!front || (this.target.popups ?? []).some((p) => !this.knows(p) && inPopup(snap, p, front.node))) return snap;
+    if (!exact) this.shownAs = front.node;
+    return front.snap;
   }
-  private async onlyFront(snap: Snapshot, sel: Selector, hits: UiNode[]): Promise<Snapshot | undefined> {
+  /** What was taken for the name of the selector, although it only shows this text. */
+  private shownAs?: UiNode;
+  private tellShownAs(sel: Selector): void {
+    const note = this.shownAs && say().engine.shownAs(quoted(this.tell(sel.name!)), this.who(this.shownAs), flow(this.redact(this.shownAs.name ?? '')));
+    if (note && !this.notes.includes(note)) { this.notes.push(note); this.tasks.push({ for: 'test', note }); }
+    this.shownAs = undefined;
+  }
+  /** The test has just checked the text of this window, so it means the window. */
+  private knows(p: Popup): boolean { const words = titleOf(p.visible); return this.expected.some((w) => whereIn(words, w) !== 'none' || whereIn(w, words) !== 'none'); }
+  private async onlyFront(snap: Snapshot, sel: Selector, hits: UiNode[]): Promise<{ snap: Snapshot; node: UiNode } | undefined> {
     if (hits.length < 2) return undefined;
     const up = new Map(snap.nodes.map((n) => [n.id, n.parent])), line = (n: UiNode) => { const all: string[] = []; for (let id: string | undefined = n.id; id; id = up.get(id)) all.push(id); return all; };
     const alone = snap.nodes.filter((w) => w.float).flatMap((w) => { const all = hits.filter((n) => line(n).includes(w.id)); return all.length === 1 ? all : []; });
@@ -1211,7 +1373,7 @@ export class App {
     if (seen.length !== 1 || lost || moving || !alone.includes(seen[0]!)) return undefined;
     // The boxes around a hidden one may have the same text.
     const keep = new Set(line(seen[0]!)), hidden = new Set(hits.filter((n) => n !== seen[0]).flatMap(line).filter((id) => !keep.has(id)));
-    return { ...snap, nodes: snap.nodes.filter((n) => !hidden.has(n.id)) };
+    return { snap: { ...snap, nodes: snap.nodes.filter((n) => !hidden.has(n.id)) }, node: seen[0]! };
   }
 
   /** Whether the element is visible on the screen now, as described. sure means that the text itself was confirmed to be visible. */
@@ -1438,6 +1600,7 @@ export class App {
       if (r.kind !== 'blocked' && aim === 'press') {
         const what = titled(verb as 'tap', sel);
         this.start(what, true, was, { log, clock });
+        if (was) this.saved.toggle(n, was, clock, { step: this.at, deeds: this.deeds });
         this.act.at = start;
         this.act.jumped = was !== undefined && within(was, n, (x) => x.anchor === true);
         this.presses.push({ what, sel: describe(sel), node: n, at: clock, was: was ? linesOf(was).map((l) => l.raw).join('\n') : '', state: was && signs(was) });
@@ -1464,7 +1627,9 @@ export class App {
       if (r.kind === 'refused') throw new UsageError(`${doing(verb, sel)}: ${r.why}`);
       if (r.kind !== 'blocked') {
         this.start(titled(verb as 'type', sel), false, was, { log, clock });
-        if (text) this.visit.typed.push({ text, at: this.visit.screens.length });
+        this.deed = { what: titled(verb as 'type', sel), at: performance.now(), typed: true };
+        if (r.kind === 'yes') this.act.wrote = r.has;
+        if (text) { this.visit.typed.push({ text, at: this.visit.screens.length, ...(this.masked && { secret: true as const }) }); this.saved.type(node, this.masked ? undefined : text, clock, { step: this.at, deeds: this.deeds, field: sel }); }
         this.filled.set(node.id, text);
         if (r.kind === 'yes' && r.got !== undefined) {
           const empty = !r.got && !node.value, fate = r.taken && was ? await this.arrives(r.taken, was, empty, clock) : undefined, lost = fate ? fate === 'lost' : r.lost;
@@ -1597,6 +1762,7 @@ export class App {
       found = n;
       return { ok: true };
     }, () => sel, lookedFor(sel));
+    this.tellShownAs(sel);
     return found!;
   }
 
@@ -1668,7 +1834,7 @@ export class App {
   /** Closes a window that the config file lists under popups, once in each step. soon: it is there, but its button is not ready yet. */
   private async closePopup(snap: Snapshot, keep: Selector): Promise<'closed' | 'soon' | undefined> {
     for (const p of this.target.popups ?? []) {
-      const found = this.shut.has(p) ? undefined : closerOf(snap, p, keep), m = say().engine, words = titleOf(p.visible);
+      const found = this.shut.has(p) ? undefined : closerOf(snap, p, keep, this.knows(p)), m = say().engine, words = titleOf(p.visible);
       if (!found) continue;
       if ('why' in found) { this.unshut.set(p, m.notClosed[found.why](words, titleOf(p.tap))); continue; }
       const n = found.tap, part = visiblePart(n.bounds, snap.viewport);
@@ -1706,7 +1872,7 @@ export class App {
   }
 
   /** A tap has worked. was: the screen right before it. log: how many app log entries there were. */
-  private from(was: Snapshot | undefined, log: number): void { this.tapLog = log; this.before = was && this.texts(was); this.came.clear(); this.followed = was?.revision; }
+  private from(was: Snapshot | undefined, log: number): void { if (was) this.follow(was); this.tellTrouble(); this.lines = was && { before: this.wholeLines(was), absent: new Set(), came: new Map() }; this.tapLog = log; this.before = was && this.texts(was); this.came.clear(); this.followed = was?.revision; }
   /** Keeps what comes up after a tap. A message that goes away by itself is gone by the time a later check fails. */
   private follow(snap: Snapshot): void {
     if (!this.before || snap.revision === this.followed) return;
@@ -1718,6 +1884,50 @@ export class App {
       if (!c) this.came.set(t, { at, ms: 0, up: at }); else c.up ??= at;
     }
     for (const [t, c] of this.came) if (c.up !== undefined && !now.has(t)) { c.ms += at - c.up; c.up = undefined; }
+    if (!this.lines) return;
+    const { before, absent, came } = this.lines, whole = this.wholeLines(snap);
+    // An error that was there before the tap, was cleared and has come up again is a new one.
+    for (const t of before) if (!whole.has(t)) absent.add(t);
+    for (const t of whole) {
+      const c = came.get(t);
+      if (!c) { if (!before.has(t) || absent.has(t)) { const { within, ...place } = saysTrouble(t) ? this.placeOf(snap, t) : {}; came.set(t, { ms: 0, up: at, last: at, within, ...(saysRefused(t) && place) }); } } else if (c.up === undefined) { c.up = c.last = at; c.fine = false; }
+    }
+    for (const [t, c] of came) if (c.up !== undefined && !whole.has(t)) {
+      c.ms += at - c.up; c.up = undefined;
+      // "Not saved" has become "Saving" or "Saved" in the same place.
+      c.fine = mayRoll(snap, c.within) || (c.spot !== undefined && linesOf(this.asTold(snap)).some((l) => l.node.spot === c.spot && saysDoing(textOf(l.raw))));
+    }
+  }
+  private placeOf(snap: Snapshot, text: string): Pick<Line, 'alert' | 'spot' | 'within'> {
+    const lines = linesOf(this.asTold(snap)), node = lines.find((l) => textOf(l.raw) === text)?.node, of = new Map(snap.nodes.map((n) => [n.id, n]));
+    const around = (n: UiNode | undefined) => { const all: UiNode[] = []; for (let at = n; at; at = at.parent === undefined ? undefined : of.get(at.parent)) all.push(at); return all; };
+    /** The lines in it, without those that have nothing but buttons. */
+    const inside = (box: UiNode) => lines.filter((l) => !PRESSED.has(l.node.role) && chunksOf(l.raw).length > 0 && around(l.node).includes(box));
+    /** A box above the page that says no more than this. A form or a whole page may float as well, and tell what cannot be changed there. */
+    const small = (box: UiNode) => box.float !== undefined && !snap.nodes.some((n) => FIELDS.has(n.role) && around(n).includes(box)) && inside(box).length <= 2;
+    const box = around(node).find((n) => n.live || n.toast || small(n));
+    return { alert: !!box && !saysLeave([text, ...inside(box).map((l) => textOf(l.raw))].join('\n')), spot: node?.spot, within: around(node).map((n) => n.id) };
+  }
+
+  private wholeLines(snap: Snapshot): Set<string> { return new Set(linesOf(this.asTold(snap)).map((l) => textOf(l.raw)).filter(Boolean)); }
+  /**
+   * Tells about an error that came up after the last tap and went away by itself. All checks may hold then, although nothing was saved.
+   * An app that says that it could not save is always told. Other errors only count if the test says that they must not be there. "Loading" or "No results" comes and goes in apps that work, so nothing is said about that.
+   */
+  private tellTrouble(): void {
+    const m = say().engine, kinds = new Set<string>();
+    for (const [text, { ms, up, last, alert, fine }] of this.lines?.came ?? []) {
+      const listed = !this.deed.typed && this.unwanted.some((w) => reads(text, w) || whereIn(text, w) === 'alone');
+      if ((up !== undefined && !alert) || fine || last < this.deed.at || !((saysRefused(text) && !saysRule(text)) || (listed && saysTrouble(text))) || kinds.has(numberless(text))) continue;
+      // Whether some letters are a part of what the app says must not be told to an AI tool. That they are all of a line it can check itself.
+      const known = this.expected.map((w) => whereIn(text, w)), told = known.every((w) => w === 'none');
+      if (known.includes('alone')) continue;
+      kinds.add(numberless(text));
+      const said = this.redact(text).slice(0, 80);
+      const line = `- expect: { visible: ${flow(said)} }`, note = up !== undefined ? m.troubleUp(said, this.deed.what, line) : m.trouble(said, this.deed.what, Math.max(0.1, ms / 1000).toFixed(1), line);
+      if (told) this.asides.push(note);
+      this.tasks.push({ for: 'app', ...(told && { note }), own: m.saidNo(this.deed.what) });
+    }
   }
 
   /** What has changed on the screen since the last tap, for when something is missing or has another value. wanted: the words that this step looks for. start: when it began. */
@@ -1807,7 +2017,6 @@ const freshly = (snap: Snapshot, was: readonly string[] = []): string[] => { con
 const signs = (snap: Snapshot): string[] => [...linesOf(snap).map((l) => l.raw), ...snap.nodes.filter((n) => n.visible && !['text', 'other', 'list', 'listitem'].includes(n.role)).map((n) => `${n.role} ${n.checked ?? ''} ${n.enabled} ${n.value ?? ''}\n${n.name ?? n.text ?? ''}`)];
 /** Of each kind, this many texts that came up after the last tap are kept for developers. */
 const MOST_NEWS = 100;
-const numberless = (s: string): string => s.replace(/\d[\d.,]*/g, '#');
 const TOGGLES: ReadonlySet<UiNode['role']> = new Set<UiNode['role']>(['checkbox', 'radio', 'switch']);
 /** Whatever an element may have a secret in, besides its line. */
 const TEXTS = ['testId', 'name', 'text', 'own', 'aside', 'drawn', 'value'] as const;

@@ -213,7 +213,11 @@ export function explain(t: TestEntry, place = placeOf(t)): Told {
     case 'server': {
       return told(join([tell(r.serverDown, t.stop.status!), tell(r.noVerdict)], ' '), tell(r.askServer), { brief: tell(r.brief.server, t.stop.status!) });
     }
-    case 'environment': { const url = filled(first, say().driver.unreachable)?.[0]; return told(url ? tell(r.notConnected, url) : start.headline, tell(r.connect), { brief: tell(r.brief.connect) }); }
+    case 'environment': {
+      if (first.includes(say().driver.noStart)) return told(tell(r.browserHung), tell(r.openBrowser), { brief: tell(r.brief.browser) });
+      const url = filled(first, say().driver.unreachable)?.[0];
+      return told(url ? tell(r.notConnected, url) : start.headline, tell(r.connect), { brief: tell(r.brief.connect) });
+    }
     case 'test': {
       // "Type into field "Date": this field needs ..." starts with what was done to which element.
       const { engine: m } = say(), verb = VERBS.find((v) => v !== 'check' && filled(first, (a, b) => `${m[v](a)}: ${b}`)), [target, why] = verb ? filled(first, (a, b) => `${m[verb](a)}: ${b}`)! : [];
@@ -509,6 +513,14 @@ function failure(t: TestEntry, condition: Condition, detail: string, place: Word
     case 'matches': {
       const [head = '', ...more] = facts, told = filled(head, m.inDialog), toast = filled(head, m.inToast), first = toast && filled(more[0] ?? '', m.toastEither);
       if (toast && first) { facts.splice(0, 2); return sentence(tell(r.inToast, x), tell(r.askMessage, short(toast[0], NAME)), [[tell(r.yes), tell(r.toastFirst), [outside(t.code ? `await app.expect({ visible: { text: ${JSON.stringify(toast[0])} } })` : first[0])]], [tell(r.noOrUnsure), send]], { facts: [tell(r.toastNotInPicture)] }); }
+      const row = filled(head, m.notKept), goes = row && filled(more[0] ?? '', m.rowEither);
+      if (row && goes) {
+        facts.splice(0, 2);
+        const sel = parts(row[0]!), lost = outside(`"${short(sel.name ?? sel.text ?? sel.id ?? '', NAME)}"`);
+        // Anything else that has come up and gone with it may say why.
+        if (flashed.every((n) => n === (sel.name ?? sel.text))) { settled = true; drop((l) => filled(l, (all) => m.flashed(all, ''))); }
+        return sentence(tell(r.notKept, lost), tell(r.askStays, lost), [[tell(r.yesOrUnsure), send], [tell(r.no), tell(r.rowFirst), [outside(t.code ? `await app.expect({ notVisible: ${JSON.stringify(sel)} })` : goes[0]!)]]]);
+      }
       if (told) { facts.splice(0, 1); return sentence(tell(r.inDialog, x), tell(r.askMessage, short(told[0], NAME)), either(update, send), { facts: [tell(r.notInPicture)] }); }
       const own = [wanted.text ?? wanted.name ?? ''];
       for (const label of [m.text, m.value, m.enabled, m.checked]) {

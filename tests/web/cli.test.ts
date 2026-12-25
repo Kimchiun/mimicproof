@@ -130,3 +130,13 @@ test('An address without http:// is reported before a browser is opened', async 
     assert.equal(code, 2);
   }
 });
+
+test('Ends when it is done, with the same exit code, also if something is left that would keep it alive', async () => {
+  // Such as a browser that has hung while it started.
+  const env = { ...forPeople(), NODE_OPTIONS: '--import=data:text/javascript,setInterval(()=>{},1000)' };
+  for (const [file, code] of [['good.yaml', 0], ['typo.yaml', 2]] as const) {
+    const r = await new Promise<{ code: number | null; killed: boolean; out: string }>((done) => { const p = execFile(process.execPath, [cli, 'test', file], { cwd: dir, encoding: 'utf8', env, timeout: 30_000 }, (_, out, err) => done({ code: p.exitCode, killed: p.killed, out: out + err })); });
+    assert.deepEqual([r.code, r.killed], [code, false], r.out);
+    if (code === 0) assert.match(r.out, /\.html/);
+  }
+});

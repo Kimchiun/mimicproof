@@ -6,7 +6,7 @@ import { closest } from './similar.ts';
 import type { Key, Role } from './types.ts';
 
 /** code: the user wrote it in TypeScript. An error inside it is not the tool's fault. */
-export interface Step { title: string; /** The file and line where the step is written. */ file?: string; line?: number; code?: boolean; /** The secret value that it types. Known before the test starts, so that it is hidden even if the test stops before this step. */ secret?: string; /** What a step types, for the report: the name of the environment variable that holds it, or the text itself. */ typed?: { env: string } | { text: string }; run(app: App): Promise<void> }
+export interface Step { title: string; /** The file and line where the step is written. */ file?: string; line?: number; code?: boolean; /** It opens the app. */ opens?: true; /** The secret value that it types. Known before the test starts, so that it is hidden even if the test stops before this step. */ secret?: string; /** What a step types, for the report: the name of the environment variable that holds it, or the text itself. */ typed?: { env: string } | { text: string }; run(app: App): Promise<void> }
 export interface Flow { name: string; app: string; file: string; steps: Step[] }
 
 /** Thrown when a test file is wrong. This is kept apart from failures of the app. */
@@ -18,6 +18,8 @@ const COMMANDS = ['open', 'tap', 'longPress', 'type', 'clear', 'choose', 'dialog
 const ALIASES: Record<string, string> = { click: 'tap', touch: 'tap', input: 'type', inputText: 'type', fill: 'type', select: 'choose', selectOption: 'choose', pick: 'choose', confirm: 'dialog', alert: 'dialog', acceptAlert: 'dialog', acceptDialog: 'dialog', scroll: 'scrollTo', assert: 'expect', assertVisible: 'expect', check: 'expect', launchApp: 'open', goto: 'open', runFlow: 'use' };
 const KEYS: Key[] = ['back', 'enter', 'tab', 'escape'];
 
+/** The way other tools take the value of a variable, as in "${SHOP_PASSWORD}". Typed as it is, the login fails, and that looks like a bug in the app. */
+const VARIABLE = '\\$\\{\\s*(?:process\\.env\\.|env\\.)?([A-Za-z_]\\w*)\\s*\\}', variable = (s: string) => new RegExp(`^\\s*${VARIABLE}\\s*$`).exec(s)?.[1];
 export interface LoadOptions { file: string; env: Record<string, string | undefined>; include(path: string, from: string): { file: string; source: string } }
 
 const command0 = (n: Node) => String(isScalar(n) ? n.value : '');
@@ -29,6 +31,9 @@ export function parseFlow(source: string, options: LoadOptions, trail: string[] 
   const fail = (n: Node | null | undefined, message: string): never => { const l = lineOf(n); throw new FlowError(`${file}${l ? `:${l}` : ''}: ${message}`); };
   const broken = doc.errors[0];
   if (broken) {
+    // Without quotes, the braces do not even make a line that can be read.
+    const at = lines.linePos(broken.pos[0]).line, near = source.split('\n').slice(Math.max(0, at - 2), at).map((l) => new RegExp(`\\btype:\\s*\\{(?:.*?\\binto:\\s*([^,{}]+),)?.*?\\b(?:text|env):\\s*${VARIABLE}`).exec(l)).find((m) => m);
+    if (near) throw new FlowError(`${file}:${at}: ${words.variable(near[2]!, near[1]?.trim())}`);
     const why = broken.code === 'TAB_AS_INDENT' ? words.tab
       : broken.code === 'DUPLICATE_KEY' ? words.duplicate
       : words.syntax;
@@ -82,18 +87,18 @@ export function parseFlow(source: string, options: LoadOptions, trail: string[] 
 
   const step = (n: Node): Step[] => {
     const line = lineOf(n);
-    if (isScalar(n) && n.value === 'open') return [{ title: titles.open, file, line, run: (a) => a.open() }];
+    if (isScalar(n) && n.value === 'open') return [{ title: titles.open, file, line, opens: true, run: (a) => a.open() }];
     if (isScalar(n)) return n.value === null ? fail(n, words.emptyStep) : unknown(n, command0(n), true);
     if (!isMap(n) || n.items.length !== 1) return fail(n, words.oneCommand);
     const pair = (n as YAMLMap<Node, Node>).items[0]!, command = String(isScalar(pair.key) ? pair.key.value : ''), v = pair.value ?? fail(pair.key, words.emptyValue(command0(pair.key)));
-    const make = (title: string, run: Step['run'], more: Pick<Step, 'secret' | 'typed'> = {}): Step[] => [{ title, file, line, ...more, run }];
+    const make = (title: string, run: Step['run'], more: Pick<Step, 'secret' | 'typed' | 'opens'> = {}): Step[] => [{ title, file, line, ...more, run }];
     switch (command) {
       case 'open': {
         const m = map(v, ['reset', 'params'], 'open');
         const reset = optional(m.reset, (x) => bool(x, 'reset')) ?? false;
         if (m.params && !isMap(m.params)) fail(m.params, words.needsMap('params'));
         const params = Object.fromEntries(isMap(m.params) ? (m.params as YAMLMap<Node, Node>).items.map((p) => [String(isScalar(p.key) ? p.key.value : ''), scalar(p.value ?? undefined, words.paramValue)]) : []);
-        return make(titles.open, (a) => a.open({ reset, params }));
+        return make(titles.open, (a) => a.open({ reset, params }), { opens: true });
       }
       case 'tap': { const s = selector(v, command); return make(titles.tap(titleOf(s)), (a) => a.tap(s)); }
       case 'longPress': { const s = selector(v, command); return make(titles.longPress(titleOf(s)), (a) => a.longPress(s)); }
@@ -119,6 +124,8 @@ export function parseFlow(source: string, options: LoadOptions, trail: string[] 
         if (!m.into) fail(n, words.needsInto);
         if (!m.text === !m.env) fail(n, words.textOrEnv);
         const s = field(m.into, 'into'), name = optional(m.env, (x) => scalar(x, 'env')), secret = (optional(m.secret, (x) => bool(x, 'secret')) ?? false) || name !== undefined;
+        const given = variable(name ?? scalar(m.text, 'text')), into = source.slice(m.into!.range![0], m.into!.range![1]);
+        if (given !== undefined) fail(name === undefined ? m.text : m.env, words.variable(given, into.includes('\n') ? undefined : into));
         const text = name === undefined ? scalar(m.text, 'text') : options.env[name] ?? fail(m.env, words.noEnv(name));
         // With an empty password the login would fail, and that would look like a bug in the app.
         if (name !== undefined && !text.trim()) fail(m.env, words.emptyEnv(name));

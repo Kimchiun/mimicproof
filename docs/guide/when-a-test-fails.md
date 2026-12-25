@@ -136,7 +136,7 @@ export MY_SITE_PASSWORD='your test password'
 
 Use the name that stands after `env:` in `login.yaml`, and **keep the single quotes**. With double quotes, a `$` in the password would be changed. If the password itself has a single quote in it, type that one twice in PowerShell.
 
-**If `login.yaml` says `text: "${MY_SITE_PASSWORD}"`**, change that part to `env: MY_SITE_PASSWORD`. With `text`, MimicProof types exactly those characters, not your password. The step still passes, and the output shows `(hidden value)` either way.
+**If `login.yaml` says something like `text: "test-${MY_SITE_PASSWORD}"`**, MimicProof types exactly those characters. Put the whole password into the environment variable, and write `env: MY_SITE_PASSWORD` in place of `text`.
 
 ## 4. It is on the screen, but the test cannot find it
 
@@ -207,6 +207,24 @@ Send the report. The picture, the steps and the full message are all in that one
 
 The test passed, but it would also have passed if the button did nothing. Add an `expect` for something that only appears after the tap. If the tap should not change anything, [write `still` instead of `visible`](your-own-site.md#when-nothing-should-change).
 
+This one is about something the app has said while the test went on:
+
+```text
+  NOTE  After "Tap Save", the app said "Could not save". It went away again after 1.2s. The checks hold, but the app may not have done what it should
+```
+
+Try it in the app yourself. If it does not work there either, tell the developers. If the message is right in this test, put in the line that the note shows, and the note is gone. MimicProof knows messages like that in English and Korean.
+
+And this one is about a value that may be left from yesterday:
+
+```text
+  NOTE  text="Kim" was already there on a screen before this test typed or switched it. It may be left from an earlier run, so this test passes even if saving is broken
+```
+
+The note goes on with what to do. If the field replaces a value, save another value first. The note shows the lines to add, or an example if they might not work in this test. Some apps show the new value without loading the page again. That may only be what was typed, so open the app again before you check each value. If the test adds something to a list, remove it at the end instead, and check that it is gone. [Did it really save?](your-own-site.md#did-it-really-save) shows a whole test. In an app where you cannot do either, for example because a name can only be changed once a month, the note stays.
+
+**The last line tells you which of these come first.** `9 passed (1 to look at in the app, 2 where the test needs a change)` means that the app may have a problem in one of them. Look at that one first.
+
 Another one is about text that did not stay:
 
 ```text
@@ -238,9 +256,10 @@ Some text goes away while the test is still watching. MimicProof cannot always t
 - **A message goes away by itself**, such as "Added to cart". So does a line like "Uploading..." when the upload is done. That is fine, and you can ignore the note. To get rid of it, check only what stays at the end, such as "b.pdf is ready".
 - **Something the app should keep must stay**, such as a comment you just posted, or what is in the cart. If it goes away, the app lost it. Report it. To make the test fail until this is fixed, add the same `expect` once more after the `notVisible`.
 
-**The test passes in both cases**, unless the whole page goes blank. At most you get the note above, and you cannot count on it:
+**The test may pass in both cases.** Often you get the note above, but you cannot count on it:
 
-- The text has to go away during a later check, such as a `notVisible`. If the test ends right after you checked the comment, or goes on with the next tap, there may be no note.
+- If you typed the text yourself, the app shows it as a new row of a list, and the row goes away while MimicProof watches, the test fails.
+- For other text, it has to go away during a later check, such as a `notVisible`. If the test ends right after you checked the comment, or goes on with the next tap, there may be no note.
 - Even during a later check, there may be no note if it was the first comment on the page, or if nothing else came up together with it, such as a name or a date.
 
 So if something has to stay, **open the page again and check it there.** The test then fails if the app has lost it:

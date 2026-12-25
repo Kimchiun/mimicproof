@@ -23,6 +23,8 @@ export async function mcp(host: Host): Promise<number> {
   const session = new Session(host), journal = new Journal(), transport = new RecordedTransport(process.stdin, output, journal);
   let end: (code: number) => void = () => undefined;
   const ended = new Promise<number>((done) => { end = done; });
+  // The AI tool may be gone, and then nobody reads this either. Without a listener, that would be one more error to write down, and so on without an end.
+  process.stderr.on('error', () => undefined);
   const failed = (e: unknown) => { process.stderr.write(`${TOOL}: ${e instanceof Error ? e.name : 'error'}\n`); };
   // A page that goes away in the middle of something may leave an error that nobody waits for. It must not end the program, and what it says may come from the app.
   process.on('unhandledRejection', failed);

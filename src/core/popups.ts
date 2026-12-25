@@ -63,16 +63,25 @@ export function unlisted(snap: Snapshot, popups: readonly Popup[], behind: Selec
   return { lines };
 }
 
-/** What to tap to close this window. Undefined if it is not there, or if the step that is waiting looks for something inside it. */
-export function closerOf(snap: Snapshot, popup: Popup, keep: Selector): { tap: UiNode } | { why: NotClosed } | undefined {
-  const mark = locate(snap, popup.visible).find((n) => n.visible);
+/** The boxes of this window, from the inside out. Undefined if it is not there. */
+function boxesOf(snap: Snapshot, popup: Popup): UiNode[] | undefined {
+  const mark = locate(snap, popup.visible).find((n) => n.visible), { up, holds } = around(snap), boxes: UiNode[] = [];
   if (!mark) return undefined;
-  const { up, holds } = around(snap), boxes: UiNode[] = [];
-  if (popup.in) boxes.push(...locate(snap, popup.in).filter((n) => holds(n, mark)));
-  else for (let box: UiNode | undefined = mark; box; box = up(box)) if (over(snap, box)) boxes.push(box);
+  if (popup.in) return locate(snap, popup.in).filter((n) => holds(n, mark));
+  for (let box: UiNode | undefined = mark; box; box = up(box)) if (over(snap, box)) boxes.push(box);
+  return boxes;
+}
+/** Whether an element is in this window. */
+export const inPopup = (snap: Snapshot, popup: Popup, n: UiNode): boolean => { const outer = boxesOf(snap, popup)?.at(-1); return outer !== undefined && around(snap).holds(outer, n); };
+
+/** What to tap to close this window. Undefined if it is not there, or if the step that is waiting looks for something inside it. known: the test has just checked the text of the window, so it means what is in there. */
+export function closerOf(snap: Snapshot, popup: Popup, keep: Selector, known = false): { tap: UiNode } | { why: NotClosed } | undefined {
+  const boxes = boxesOf(snap, popup), { holds } = around(snap);
+  if (!boxes) return undefined;
   if (!boxes.length) return { why: 'unclear' };
-  const outer = boxes.at(-1)!;
-  if (locate(snap, keep).some((n) => holds(outer, n))) return undefined;
+  const outer = boxes.at(-1)!, wanted = locate(snap, keep);
+  // Such a window only comes up now and then. If the page has what the step looks for, too, the step means the same as on a day without the window.
+  if (wanted.some((n) => holds(outer, n)) && (known || !wanted.some((n) => n.visible && !holds(outer, n)))) return undefined;
   const taps = locateAll(snap, popup.tap, true).filter((n) => n.visible);
   // The button may be next to the box with the text, but still in the layer around both. Its name is only compared with those in the same box.
   for (const box of boxes) { const inside = named(taps.filter((n) => holds(box, n)), popup.tap.name); if (inside.length) return inside.length > 1 ? { why: 'several' } : { tap: inside[0]! }; }

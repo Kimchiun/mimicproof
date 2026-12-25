@@ -48,13 +48,16 @@ onPhone('An error that comes up again after the next tap counts, although the fi
 });
 
 onPhone('A toast that says only the words counts, although they went away as a line', async () => {
-  // A full stop says nothing about removing anything either.
-  for (const screen of ['toastInstead', 'toastInsteadDot']) {
+  const after = async (screen: string) => {
     const s = await p.lab(screen, { timeoutMs });
     await s.app.expect({ visible: { text: FAILED } });
     await s.app.tap({ text: 'Save' });
-    await fails(s.app.expect({ notVisible: { text: FAILED } }), 'matches', /토스트로 나옴: "Order not saved\.?"/);
-  }
+    return s.app.expect({ notVisible: { text: FAILED } });
+  };
+  // A full stop or a warning sign says nothing about removing anything either.
+  for (const screen of ['toastInstead', 'toastInsteadDot', 'toastInsteadSign']) await fails(after(screen), 'matches', /토스트로 나옴: "(⚠️ )?Order not saved\.?"/);
+  // A trash can does.
+  await after('toastInsteadBin');
 });
 
 onPhone('A toast that names what was removed is fine, also when the one from adding it was still there', async () => {
@@ -133,4 +136,17 @@ onPhone('A toast that nobody checks leaves no note in a test that passes', async
     { title: 'check', run: (a) => a.expect({ visible: { text: 'Order complete' } }) },
   ], LAB, p.driver, { timeoutMs, outDir: join(tmpdir(), 'mimicproof-android') });
   assert.deepEqual([r.status, r.notes, r.flaws, r.events], ['passed', [], [], []]);
+});
+
+onPhone('A toast that says that something did not work leaves a note, although every check holds', async () => {
+  const told = async (screen: string, seen: string) => {
+    const r = await runSteps(screen, [
+      { title: 'open', run: (a) => a.open({ params: { screen } }) }, { title: 'start', run: (a) => a.tap({ text: 'Start' }) },
+      { title: 'check', run: (a) => a.expect({ visible: { text: seen } }) }, { title: 'watch', run: (a) => a.expect({ notVisible: { text: 'Page two' } }) },
+    ], LAB, p.driver, { timeoutMs, outDir: join(tmpdir(), 'mimicproof-android') });
+    assert.deepEqual([r.status, r.flaws], ['passed', []]);
+    return r.tasks.map((t) => [t.for, /"([^"]*)"라고 알림/.exec(t.note ?? '')?.[1]]);
+  };
+  assert.deepEqual(await told('toastOwn', 'Try again'), [['app', 'Could not save.']]);
+  assert.deepEqual(await told('toastOver', 'Order complete'), []);
 });

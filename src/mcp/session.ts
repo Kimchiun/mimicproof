@@ -159,7 +159,7 @@ export class Session {
     if (halt) {
       const why = whyOf(faultOf(halt.error, false), sight), seen = eventsOf(w.driver.events(), sight), started = w.device() !== undefined;
       await this.close();
-      return { on, places: [place], failed: true, own: { result: m.result.notOpened, why: started ? why.own : `${say().doctor.noBrowser}. ${say().doctor.installBrowser}`, ...seen.own }, app: { ...(why.app !== undefined && { why: why.app }), ...seen.app } };
+      return { on, places: [place], failed: true, own: { result: m.result.notOpened, why: started ? why.own : `${say().doctor.noBrowser}. ${String(halt.error).includes(say().driver.noStart) ? say().driver.noStart : say().doctor.installBrowser}`, ...seen.own }, app: { ...(why.app !== undefined && { why: why.app }), ...seen.app } };
     }
     return this.withScreen(live, place, { result: m.result.opened, ...(place.settings.test_only !== true && { realService: m.realService }), scope: m.scope[place.scope] }, true);
   }

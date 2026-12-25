@@ -1,6 +1,7 @@
 import '../ko.ts';
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import type { App } from '../../src/core/engine.ts';
 import { failsWith, lab } from './pages.ts';
 
 // scrollTo finds text that people can reach by scrolling up and down.
@@ -108,6 +109,21 @@ test('A button in a window is found by its word when the one with exactly this n
   // Next to the window, both can be seen. Then the exact name counts, as without a window.
   await (await web.show('<button onclick="S.page=1">Save</button><div role="dialog" style="position:fixed;left:0;right:0;bottom:0;background:#fff"><button aria-label="Save address" onclick="S.address=1">Save</button></div>', 1_000)).tap(button);
   assert.deepEqual(await web.inPage('S'), { page: 1 });
+});
+test('Says so if the one that it took from the window only shows the word', async () => {
+  const button = { role: 'button', name: 'Save' } as const, page = '<button>Save</button><div role="dialog" style="position:fixed;inset:0;background:#fff"><button aria-label="Save 20% now">Save</button></div>', told = /이름이 "Save"인 것은 창에 가려져 있어서[^\n]*Save 20% now[^\n]*맞게 골랐으면 그 이름으로 적어야 함: "?Save 20% now/;
+  for (const use of [(a: App) => a.tap(button), (a: App) => a.expect({ visible: button })]) {
+    const app = await web.show(page, 1_000);
+    await use(app);
+    await use(app);
+    assert.equal(app.notes.filter((n) => told.test(n)).length, 1, JSON.stringify(app.notes));
+  }
+  // Written with its own name, or with nothing behind the window, there is nothing to say.
+  for (const [html, name] of [[page, 'Save 20% now'], [page.replace('<button>Save</button>', ''), 'Save']] as const) {
+    const app = await web.show(html, 1_000);
+    await app.tap({ role: 'button', name });
+    assert.deepEqual(app.notes, []);
+  }
 });
 test('Without a button that is really called this, the word on it is enough', async () => {
   const one = '<button aria-label="Remove Milk" onclick="S.milk=1">Delete</button>';

@@ -88,3 +88,12 @@ test('A row says where to look, but not what for', async () => {
   assert.deepEqual(steps.map((s) => s.title), ['탭: 삭제 (사과)', '검증: button 삭제 (7) 안 보임']);
   assert.throws(() => parse('  - tap: { row: 사과 }\n'), /t\.yaml:4.*row는 어느 줄/);
 });
+
+test('A variable written the way of other tools is not typed as it is', () => {
+  const load = (step: string) => parseFlow(`app: a\nsteps:\n  ${step}\n`, { file: 'a.yaml', env: { SHOP_PASSWORD: 'x' }, include: () => { throw new Error(); } });
+  for (const step of ['- type: { into: Password, text: "${SHOP_PASSWORD}" }', '- type: { into: Password, text: ${SHOP_PASSWORD} }', '- type: { into: Password, env: "${SHOP_PASSWORD}" }', '- type: { into: Password, text: "${process.env.SHOP_PASSWORD}" }'])
+    assert.throws(() => load(step), /^FlowError: a\.yaml:3: [^]*- type: \{ into: Password, env: SHOP_PASSWORD \}/, step);
+  // A part of the text shows in the step, and a check may look for a template that was not filled in.
+  for (const step of ['- type: { into: Email, text: "test+${ID}@example.com" }', '- expect: { notVisible: "${NAME}" }', '- type: { into: Price, text: "$5" }']) assert.equal(load(step).steps.length, 1, step);
+  assert.throws(() => load('- type: { into: Name, text: a }\n  - tap: { text: Save'), (e: Error) => !e.message.includes('env:'));
+});

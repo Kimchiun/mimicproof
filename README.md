@@ -204,7 +204,7 @@ steps:
 ```
 
 - `into` is the label next to the field. To see what the fields on your login page are called, save the file with only the first step in it, `- tap: Log in`, and type `npx mimicproof look my-site --flow login.yaml`. It does that step and lists the page that comes up.
-- `env: MY_SITE_PASSWORD` means "use the value that I set under this name in the terminal". The password itself is never in the file. You can choose the name. **Do not write `text: "${MY_SITE_PASSWORD}"`**, as in some other tools. MimicProof would type exactly those characters, not your password.
+- `env: MY_SITE_PASSWORD` means "use the value that I set under this name in the terminal". The password itself is never in the file. You can choose the name. **Do not write `text: "${MY_SITE_PASSWORD}"`**, as in some other tools. MimicProof does not put the value in there. It stops before the test runs and shows the line to write.
 - The last step says `role: button` because the title of this page is also "Log in", and MimicProof does not guess between the two.
 
 Then write a test that uses it, `orders.yaml`. Check something that only people who are logged in can see, such as "Your orders" or "Log out". Your own name is not enough if visitors can see it too, for example as the author of a post:

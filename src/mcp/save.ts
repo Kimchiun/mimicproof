@@ -55,15 +55,16 @@ export async function saveTest(session: Session, given: { file: string; name: st
   session.others.add(driver);
   call.signal.addEventListener('abort', stop);
   try {
-    const run = (all: Step[], from: Entry[], outDir: string, what: string) => runSteps(name, kept(all, from), place.settings, w.driver, { timeoutMs, outDir, secrets: secrets.list(), forAi: true, onStep: () => call.progress(++count, total, what) });
+    const run = (all: Step[], from: Entry[], outDir: string, what: string) => runSteps(name, kept(all, from), place.settings, w.driver, { timeoutMs, outDir, secrets: secrets.list(), forAi: true, source, onStep: () => call.progress(++count, total, what) });
     first = await run(steps, owners, resolve(root, OUTPUT_DIR), m.trying);
     on.device = w.device() ?? on.device;
     report = await saveReport({ started, ms: Date.now() - started.getTime(), version: host.version, ran: [{ name, file: path, app: place.name, address: place.address, platform: place.platform, steps, result: first }], skipped: [], cwd: root, root, options: [] })
       .then((p) => relative(root, p).replaceAll('\\', '/'), () => undefined);
     const told = resultOf(first, titles, sight, (i) => (owners[i]?.uses === undefined ? owners[i]?.command === 'expect' : isCheck(steps[i]!)));
     if (first.status !== 'passed') {
-      const owner = owners[first.steps.length - 1];
-      return { on, places: [place], failed: true, own: { ...told.own, saved: false, note: m.notPassed, ...(owner && first.steps.at(-1)?.error !== undefined && { failedStep: `- ${owner.source}` }), report, reportNote: m.forUser[place.scope] }, app: told.app };
+      // The answer of the server may show at the end that a check before the last step was wrong.
+      const owner = owners[first.steps.findIndex((s) => s.error !== undefined)];
+      return { on, places: [place], failed: true, own: { ...told.own, saved: false, note: m.notPassed, ...(owner && { failedStep: `- ${owner.source}` }), report, reportNote: m.forUser[place.scope] }, app: told.app };
     }
     if (call.signal.aborted) throw new Refused(m.canceledCall);
     second = await run(wrong.flatMap((e) => e.steps), ownersOf(wrong), spare, m.tryingWrong);
@@ -75,7 +76,7 @@ export async function saveTest(session: Session, given: { file: string; name: st
     const checks = entries.flatMap((e, i) => (proves(e) ? [{ number: i + 1, check: `- ${e.source}` }] : []));
     return { on, places: [place], own: {
       ...told.own, result: m.result.saved, saved: true, file, run: `${RUN} test ${/\s/.test(file) ? `"${file}"` : file}`, runNote: m.runNote, checks, ...((last < entries.length - 1 || live.draft[last]!.remark !== undefined) && { warning: [...(last < entries.length - 1 ? [m.actsAfter(entries.length - 1 - last)] : []), ...(live.draft[last]!.remark !== undefined ? [m.onlyCalm] : [])].join(' ') }),
-      proof: m.proof, tellUser: place.scope === 'names' ? `${m.tellUser} ${m.tellNotes}` : m.tellUser, report, reportNote: m.forUser[place.scope],
+      proof: m.proof, ...(first.tasks.some((t) => t.for === 'test' && t.own !== undefined) && { toFix: m.askToFix }), tellUser: place.scope === 'names' ? `${m.tellUser} ${m.tellNotes}` : m.tellUser, report, reportNote: m.forUser[place.scope],
     }, app: told.app };
   } finally {
     call.signal.removeEventListener('abort', stop);

@@ -50,10 +50,10 @@ class Toasted(private val app: MainActivity, private val slot: FrameLayout, priv
                 slot.addView(CheckBox(app).apply { text = "Gift wrap"; setOnClickListener { app.hit("box"); postDelayed({ isChecked = false; postDelayed({ old.cancel() }, 200) }, 400) } }, at())
             }
             // The error was on the page. It goes away, and the same words come up as a toast.
-            "toastInstead", "toastInsteadDot" -> {
+            "toastInstead", "toastInsteadDot", "toastInsteadSign", "toastInsteadBin" -> {
                 val error = text("Order not saved")
                 slot.addView(error, at(Gravity.TOP)); slot.addView(text("Cart"), at(Gravity.BOTTOM))
-                slot.addView(Button(app).apply { text = "Save"; isAllCaps = false; setOnClickListener { slot.removeView(error); toast(if (screen == "toastInsteadDot") "Order not saved." else "Order not saved", true) } }, at())
+                slot.addView(Button(app).apply { text = "Save"; isAllCaps = false; setOnClickListener { slot.removeView(error); toast(when (screen) { "toastInsteadDot" -> "Order not saved."; "toastInsteadSign" -> "\u26a0\ufe0f Order not saved"; "toastInsteadBin" -> "\uD83D\uDDD1\ufe0f Order not saved"; else -> "Order not saved" }, true) } }, at())
             }
             // Each toast names the product, in a line of its own.
             "toastRemoved" -> {

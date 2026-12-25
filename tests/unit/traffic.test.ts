@@ -39,7 +39,7 @@ test('Tells a connection that waits for news apart from a tap that has not been 
   assert.ok(listening(news, [news], true));
   assert.ok(!listening(news, [news], false));
   assert.ok(!listening(pay, [sent, pay], true));
-  assert.ok(listening({ ...pay, begun: true }, [pay], false));
+  assert.ok(listening({ ...pay, begun: 1 }, [pay], false));
 });
 
 test('Files for the screen do not count as sent, and watching starts again when they arrive', () => {

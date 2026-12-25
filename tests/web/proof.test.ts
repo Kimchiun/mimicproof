@@ -384,13 +384,115 @@ test('Does not wait for a late answer until a message such as "Saved" is gone', 
     assert.equal(r.status, 'passed', then + JSON.stringify(r));
     assert.match(r.notes.join('\n'), /이 요청에 아직 답이 없음/);
   }
-  // "Saving…" says nothing yet, and neither does a number that goes up.
   web.wait = 2_400;
+  // At the end of the test, nothing can be missed any more, so the answer counts after all.
+  for (const more of [[], [see('저장했습니다 되돌리기')]]) {
+    const bug = await run(says("fetch('/wait').then(()=>c.checked=false)"), [tap('알림 받기'), on, ...more], { timeoutMs: 3_500 }), fine = await run(says("fetch('/wait')"), [tap('알림 받기'), on, ...more], { timeoutMs: 3_500 });
+    assert.equal(bug.status, 'failed', JSON.stringify(bug));
+    // It belongs to the step with the check, although the one after it was fine.
+    assert.deepEqual(bug.steps.map((x) => x.error !== undefined), [false, false, true, ...more.map(() => false)]);
+    assert.match(bug.steps[2]!.error!, /되돌림/);
+    assert.equal(fine.status, 'passed', JSON.stringify(fine));
+    assert.doesNotMatch(fine.notes.join('\n'), /이 요청에 아직 답이 없음/);
+  }
+  // "Saving…" says nothing yet, and neither does a number that goes up.
   for (const words of ['저장 중…', '알림 2개']) {
     const r = await run(`${BOX(`t.textContent='${words}';fetch('/wait').then(()=>c.checked=false)`)}<p id="t">알림 1개</p>`, [tap('알림 받기'), on], { timeoutMs: 3_500 });
     assert.equal(r.status, 'failed', words + JSON.stringify(r));
     assert.match(r.steps.at(-1)!.error!, /되돌림/);
   }
+});
+/** A box that is kept by the server, and what else the app sends when it is switched. */
+const kept = (then: string) => BOX(`fetch('/quick',{method:'POST'}).then(()=>t.textContent='저장했습니다');${then}`).concat('<label><input type="checkbox" id="d"> 소식 받기</label><p id="t"></p>');
+const waited = (r: { notes: string[] }) => [...r.notes.join('\n').matchAll(/아직 답이 없음: (\S+ \S+?)\. ([\d.]+)초 기다렸고/g)].map(([, to, sec]) => ({ to: to!, sec: Number(sec) }));
+test('Does not wait at the end of the test for a connection that only waits for news', async () => {
+  // Such a test would take until the time limit every day. The note stays, with the request and for how long it was waited for.
+  const r = await run(kept("fetch('/never')"), [tap('알림 받기'), on], { timeoutMs: 6_000 });
+  assert.equal(r.status, 'passed', JSON.stringify(r));
+  const [note, ...more] = waited(r);
+  assert.deepEqual(more, []);
+  assert.match(note!.to, /^GET .*\/never$/);
+  assert.ok(note!.sec < 3, JSON.stringify(r.notes));
+  // If it is the only request, it may be what saves.
+  web.wait = 2_600;
+  const bug = await run(BOX("t.textContent='연결했습니다';fetch('/wait').then(()=>c.checked=false)").concat('<p id="t"></p>'), [tap('알림 받기'), on], { timeoutMs: 4_000 });
+  assert.equal(bug.status, 'failed', JSON.stringify(bug));
+});
+test('Bug, fails: the answer has only begun to arrive at the end of the test, and it undoes the choice', async () => {
+  web.wait = 1_500;
+  const r = await run(BOX("t.textContent='저장했습니다';fetch('/begins',{method:'POST'}).then((a)=>a.json()).then(()=>c.checked=false)").concat('<p id="t"></p>'), [tap('알림 받기'), on], { timeoutMs: 5_000 });
+  assert.equal(r.status, 'failed', JSON.stringify(r));
+});
+test('Bug, fails: the answer comes after the app has said something, and it undoes the choice', async () => {
+  const SAYS = '<p id="t"></p>', back = "()=>{c.checked=false;t.textContent='저장하지 못했습니다'}";
+  // It was refused, or it is missing in what the app fetches after saving it.
+  for (const [wait, js] of [[3_000, `t.textContent='저장 중';fetch('/wait',{method:'POST'}).then(${back})`], [1_000, `fetch('/quick',{method:'POST'}).then(()=>{t.textContent='저장했습니다';fetch('/wait').then(${back})})`]] as const) {
+    web.wait = wait;
+    const r = await run(BOX(js) + SAYS, [tap('알림 받기'), on], { timeoutMs: 5_000 });
+    assert.deepEqual([r.status, r.steps.map((x) => x.error !== undefined)], ['failed', [false, false, true]], js + JSON.stringify(r));
+  }
+});
+test('A screen that is empty after a check has held is a bug, whenever the answer came', async () => {
+  for (const wait of [200, 2_400]) for (const css of ['', '<style>body{background:url(/white.gif)}</style>']) {
+    web.wait = wait;
+    const r = await run(`${css}<div id="v">${BOX("t.textContent='저장했습니다';fetch('/wait',{method:'POST'}).then(()=>v.remove())")}<p id="t"></p></div>`, [tap('알림 받기'), on], { timeoutMs: 3_500 });
+    assert.deepEqual([r.status, r.steps.map((x) => x.error !== undefined)], ['failed', [false, false, true]], wait + css + JSON.stringify(r));
+    // The tap waits for a quick answer, so the check has never held then.
+    assert.match(r.steps.at(-1)!.error!, wait > 2_000 ? /화면의 것이 모두 없어짐/ : /화면이 비어 있음/);
+  }
+  // While the app goes to another page, there is nothing for a moment.
+  web.wait = 2_400;
+  const fine = await run(`<div id="v">${BOX("t.textContent='저장했습니다';fetch('/wait',{method:'POST'}).then(()=>{v.innerHTML='';setTimeout(()=>{v.innerHTML='<h1>고맙습니다</h1>'},500)})")}<p id="t"></p></div>`, [tap('알림 받기'), on], { timeoutMs: 5_000 });
+  assert.equal(fine.status, 'passed', JSON.stringify(fine));
+});
+test('Says so if the app shows something else after the answer that came last', async () => {
+  const late = (then: string) => `<div id="v">${BOX(`t.textContent='저장했습니다';fetch('/wait',{method:'POST'}).then(()=>{${then}})`)}<p id="t"></p></div>`, told = /답을 기다리는 동안 앱이 화면을 바꿈/;
+  web.wait = 2_400;
+  for (const [then, more, expected] of [
+    ["t.textContent='문제가 발생했습니다'", [], true], ["t.textContent='Something went wrong'", [], true], ["v.innerHTML='<h1>로그인</h1><label>비밀번호 <input type=password></label>'", [], true],
+    // What comes up when all is well needs no word, and neither does a screen that the test has checked.
+    ["t.textContent='모두 저장했습니다'", [], false], ['', [], false], ["v.innerHTML='<h1>고맙습니다</h1>'", [see('고맙습니다')], false],
+  ] as const) {
+    const r = await run(late(then), [tap('알림 받기'), on, ...more], { timeoutMs: 3_500 });
+    assert.equal(r.status, 'passed', then + JSON.stringify(r));
+    assert.equal(told.test(r.notes.join('\n')), expected, then + JSON.stringify(r.notes));
+  }
+});
+test('Says so if the field that was checked is gone, locked or covered after the answer that came last, or if "Saved" is', async () => {
+  const over = '<div id="d" hidden role="dialog" style="position:fixed;inset:0;background:#fff"><p>세션이 만료되었습니다</p></div>', told = /답을 기다리는 동안 앱이 화면을 바꿈/;
+  // The request is sent a moment later, as many apps do while someone types. So the step before does not wait for its answer.
+  const late = (then: string) => `<h1>프로필</h1><label id="w">이름 <input id="c" oninput="t.textContent='저장했습니다';setTimeout(()=>fetch('/wait',{method:'POST'}).then(()=>{${then}}),300)"></label><p id="t"></p><p id="e" hidden>주문 목록</p>${over}`;
+  web.wait = 1_200;
+  for (const [then, more, expected] of [
+    ['d.hidden=false', [], true], ['w.remove()', [], true], ['c.disabled=true', [], true], ["t.textContent=''", [], true], ["t.textContent='오프라인입니다'", [], true], ["t.textContent='Not saved'", [], true], ["t.textContent='You are offline. Saved on this device only'", [], true],
+    // A check of what the answer has brought is enough. One of what was there all the time is not.
+    ['w.remove();e.hidden=false', [see('주문 목록')], false], ['w.remove();e.hidden=false', [see('프로필')], true],
+    ["t.textContent='모두 저장했습니다'", [], false], ['', [], false],
+  ] as const) {
+    const r = await run(late(then), [typed, holds, ...more], { timeoutMs: 3_500 });
+    assert.equal(r.status, 'passed', then + JSON.stringify(r));
+    assert.equal(told.test(r.notes.join('\n')), expected, then + JSON.stringify(r.notes));
+  }
+});
+test('All checks together wait for late answers as long as one step', async () => {
+  const both: Move[] = [tap('알림 받기'), on, (a) => a.expect({ visible: { id: 'd' }, checked: true })], other = "d.checked=true;fetch('/never',{method:'POST'});";
+  const r = await run(kept(other), both, { timeoutMs: 3_000 }), sum = r.steps.reduce((n, s) => n + s.ms, 0);
+  assert.equal(r.status, 'passed', JSON.stringify(r));
+  assert.deepEqual(waited(r).map((n) => [/^POST .*\/never$/.test(n.to), n.sec >= 3 && n.sec < 4]), [[true, true], [true, true]], JSON.stringify(r.notes));
+  // The tap itself takes two seconds, since it waits for the answer, too.
+  assert.ok(sum < 7_500, String(sum));
+  // The last look comes after the time is up, but it is not left out.
+  const bug = await run(kept(`${other}setTimeout(()=>d.checked=false,3500);`), both, { timeoutMs: 3_000 });
+  assert.equal(bug.status, 'failed', JSON.stringify(bug));
+  assert.deepEqual(bug.steps.map((x) => x.error !== undefined), [false, false, false, true]);
+});
+test('Tells each step once and in order, also if a check only fails at the end of the test', async () => {
+  web.wait = 2_400;
+  await web.show(BOX("t.textContent='저장했습니다';fetch('/wait',{method:'POST'}).then(()=>c.checked=false)").concat('<p id="t"></p>'), 100).catch(() => undefined);
+  const told: [string, boolean][] = [], steps = ([(a) => a.open({ reset: true }), tap('알림 받기'), on, see('저장했습니다'), see('설정')] as Move[]).map((m, i) => ({ title: `단계 ${i}`, run: async (a: App) => { await m(a); } }));
+  const r = await runSteps('시험', steps, { web: { url: web.url } }, web.driver, { timeoutMs: 3_500, outDir, onStep: (s) => { told.push([s.title, s.error === undefined]); } });
+  assert.deepEqual([r.status, told], ['failed', [['단계 0', true], ['단계 1', true], ['단계 2', false], ['단계 3', true], ['단계 4', true]]]);
+  assert.ok(r.screenshot);
 });
 test('Does not wait for a box that was checked before the tap', async () => {
   const app = await web.show('<input type="checkbox" id="c" checked aria-label="알림"><button>저장</button>', 1_500);

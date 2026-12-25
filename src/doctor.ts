@@ -8,7 +8,7 @@ import { say } from './i18n/index.ts';
 import type { Platform } from './core/types.ts';
 import { Adb, findSdk, sdkTool, type Device } from './drivers/adb.ts';
 import { AGENT_APK } from './drivers/android.ts';
-import { launchBrowser } from './drivers/web.ts';
+import { launchBrowser, withoutBrowser } from './drivers/web.ts';
 import { nodeIsNew } from './node.ts';
 
 const run = promisify(execFile);
@@ -59,7 +59,7 @@ async function web(): Promise<Finding[]> {
     const version = browser.version();
     await browser.close();
     return [good(`${name} ${version}`), ...await reachable()];
-  } catch { return [bad(say().doctor.noBrowser, say().doctor.installBrowser)]; }
+  } catch (e) { return [bad(say().doctor.noBrowser, withoutBrowser(e))]; }
 }
 
 const REACH_MS = 5_000;

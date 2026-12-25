@@ -97,7 +97,7 @@ check('the same when half of the page is shared by both screens', row('<nav><p>�
 
 // Content that was checked and then goes away. Nothing comes up in its place, so nothing else tells about it. On the screen, a comment that was lost looks the same as a job that is done and leaves the list, so that is only noted.
 const GOES = 900, HEAD = '<nav><p>홈</p><p>주문 내역</p></nav>', LIKE = `<button onclick="k.textContent='좋아함'">좋아요</button><p id="k"></p>`;
-const lost = (name: string, html: string, press: string, text: string, once: 'failed' | 'noted' = 'noted', again = once) => { for (const twice of [false, true]) test(`Goes away, ${twice ? again : once}: ${name}${twice ? ', checked again after another tap' : ''}`, async () => {
+const lost = (name: string, html: string, press: string, text: string, once: 'failed' | 'noted' = 'noted', again = once, more = true) => { for (const twice of more ? [false, true] : [false]) test(`Goes away, ${twice ? again : once}: ${name}${twice ? ', checked again after another tap' : ''}`, async () => {
   await web.show(html, 100).catch(() => undefined);
   const moves = [tap(press), see(text), ...(twice ? [tap('좋아요'), see(text)] : []), gone('오류')], steps = [(a: App) => a.open({ reset: true }), ...moves].map((m, i) => ({ title: `단계 ${i}`, run: async (a: App) => { await m(a); } }));
   const r = await runSteps('시험', steps, { web: { url: web.url } }, web.driver, { timeoutMs: LIMIT, outDir });
@@ -169,4 +169,13 @@ wordless('a film hides its title and buttons', FILM, '바다 이야기');
 wordless('a film lets its title and buttons fade', FILM, '바다 이야기', 't.style.opacity=0');
 wordless('a picture hides its caption', `<img src="/white.gif" width="300" height="200"><p id="t">제주 바다</p>`, '제주 바다');
 wordless('a map is drawn after "Loading"', `<p id="t">불러오는 중</p><canvas id="c" width="300" height="200"></canvas>`, '불러오는 중');
+// The picture is behind the whole page. An app that has crashed leaves the color of the page, but the picture may be all that there should be.
+const BEHIND = [['the page', 'body{background:url(/white.gif)}'], ['the page, set on the root', 'html{background:#eee url(/white.gif)}'], ['the page, drawn with ::before', 'body::before{content:"";position:fixed;inset:0;z-index:-1;background:url(/white.gif)}']] as const;
+for (const [what, css] of BEHIND)
+  lost(`the message, and only the picture behind ${what} is left`, `<style>${css}</style>${next('<h1>고맙습니다</h1><p>주문 번호 A-1</p>', "v.innerHTML=''", '')}`, '저장', '고맙습니다', 'noted', undefined, false);
+// A line has come up on a screen that was there already, and then all of it is gone.
+for (const [what, css] of BEHIND)
+  lost(`a line under a form, and only the picture behind ${what} is left`, `<style>${css}</style><div id="v"><h1>새 사람</h1><label>이름 <input></label><button onclick="go()">저장</button><p id="o"></p></div><script>go=()=>{o.textContent='저장했습니다';${soon('v.remove()')}}</script>`, '저장', '저장했습니다', 'failed', undefined, false);
+for (const css of ['body{background:#def}', 'body{background:linear-gradient(#fdd,#ddf)}', 'body{visibility:hidden;background:url(/white.gif)}#v{visibility:visible}'])
+  lost(`the message, and only the color behind the page is left: ${css}`, `<style>${css}</style>${next('<h1>고맙습니다</h1><p>주문 번호 A-1</p>', "v.innerHTML=''", '')}`, '저장', '고맙습니다', 'failed', undefined, false);
 wordless('only something that turns is left while the app loads', `<p id="t">저장했습니다</p><div style="width:30px;height:30px;border:3px solid #ccc;border-radius:50%"></div>`, '저장했습니다');

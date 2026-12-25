@@ -47,6 +47,12 @@ const covered = ([title = '', ...buttons]: (string | Partial<UiNode>)[], code = 
 /** A test that opens the app, taps Save and then stops. */
 const after = (failed: Partial<StepResult>, more: Partial<RunResult> = {}, title = check('Saved')) => ran('save', ['Open the app', say().step.tap('Save'), title], [{ ms: 800 }, {}, failed], more);
 
+test('A browser that hangs is a problem of the computer, so nobody is sent to look at the app', () => {
+  const t = told([ran('pay', ['Open the app'], [{ error: say().driver.noStart, stop: { why: 'environment' } }], { status: 'blocked' })]);
+  assert.equal(t.headline, 'The browser did not start, so nothing was checked.');
+  assert.match(t.ask, /^See whether the browser opens on this computer at all\./);
+  assert.match(told([ran('pay', ['Open the app'], [{ error: say().driver.unreachable('http://localhost:3000/', 'ECONNREFUSED'), stop: { why: 'environment' } }], { status: 'blocked' })]).ask, /^Check that the app is running/);
+});
 test('A missing password is one thing to do, with the command to type, however many tests need it', () => {
   const { flow } = say(), at = (name: string, why: string) => ({ file: join(CWD, 'tests', name), error: `${join(CWD, 'tests', 'login.yaml')}:4: ${why}` });
   const skipped = [at('a.yaml', flow.noEnv('SHOP_PASSWORD')), at('b.yaml', flow.emptyEnv('SHOP_PASSWORD')), at('c.yaml', flow.noEnv('SHOP_PASSWORD'))], t = told([], 0, { skipped });
@@ -474,6 +480,13 @@ test('A message in a dialog is told, and that it is not in the picture', () => {
   const dialogs = [error('x', { source: 'app', level: 'info', dialog: 'Not saved' })], t = told([after(seen('Saved'), { dialogs })]);
   assert.equal(t.headline, '"Saved" was not on the screen. The app showed a message in a dialog: "Not saved".');
   assert.equal(t.ask, 'Should the app say "Not saved" at this point?');
+});
+
+test('A new row that the app has lost is named, not the text that the test looks for', () => {
+  const m = say().engine, lost = after(stop(m.check('text="Error"'), 'matches', m.notKept('text="Nice post"'), m.rowEither('- expect: { notVisible: Nice post }'))), t = told([lost]);
+  assert.equal(t.headline, 'The new row with "Nice post" came up in the list and went away again. What was typed has not come up anywhere else.');
+  assert.deepEqual([t.ask, t.answers], ['Should the row with "Nice post" stay in the list?', { 'Yes, or not sure': SEND, No: 'If it should come up and go away again, add this step right before this check: | - expect: { notVisible: Nice post }' }]);
+  assert.match(told([{ ...lost, steps: lost.steps.map((s) => ({ ...s, code: true })) }]).answers.No!, /\| await app\.expect\(\{ notVisible: \{"text":"Nice post"\} \}\)$/);
 });
 
 test('A text that is only part of a longer one, or only in a field, is not a reason to change the test to what the screen shows', () => {

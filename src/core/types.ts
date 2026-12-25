@@ -69,12 +69,16 @@ export interface UiNode {
   editable: boolean;
   /** Elements that tapping and typing do nothing for. choose: a select box and its options, which need a command of their own. upload: a file field, which is not supported yet. */
   unsupported?: 'choose' | 'upload';
+  /** The app says that it is for looking for something: a search field, or a field in a search form. */
+  search?: boolean;
   checked?: boolean;
   focused?: boolean;
   /** Inside an animation that repeats forever. It can move even when the screen counts as settled. */
   moving?: boolean;
   /** The app says that it is one of several: a row of a table, an article. Items of a list have a role of their own. */
   row?: boolean;
+  /** A list that can be scrolled and leaves out the rows that are out of view. They are not in nodes at all, so a row that is missing may still be in the list. */
+  more?: boolean;
   /** A cell of a table, and how many rows it takes. Other things in the row are not beside it by chance. */
   cell?: number;
   /** What the app has made it from, such as its tag and classes, with spaces in between. Rows of one list are made alike, the parts of a card are not. Missing if the driver does not know. */
@@ -92,9 +96,11 @@ export interface Snapshot {
   settled: boolean;
   /** It has not settled, but only things like the bar that shows how long a message stays are still changing. */
   calm?: boolean;
-  /** Nothing is drawn at all: no text, no picture, no box. Missing if something is, or if the driver cannot tell. */
-  blank?: boolean;
+  /** Nothing is drawn at all: no text, no picture, no box. Missing if something is, or if the driver cannot tell. picture: there is only a picture behind the whole page. */
+  blank?: boolean | 'picture';
   viewport: Rect;
+  /** Where this is in the app. address: without the server, and with what comes after the "?". born: another one for each document that the app has loaded. Missing if the driver does not know. It may have secrets in it. */
+  page?: { address: string; born: string };
   nodes: UiNode[];
   /** Areas on the screen that cannot be read inside (iframe, canvas). */
   unseen?: { id: string; what: string }[];
@@ -129,7 +135,7 @@ export interface Hearing { by: 'yes' | 'maybe' | 'no'; calm: number; own?: boole
 /** refused: this value cannot go into this element. Trying again will not help. */
 export type Outcome =
   /** Only set if what went into the field differs from what was written. For a password field, one dot per character. */
-  | { kind: 'yes'; got?: string; /** Some of the written text is missing. */ lost?: boolean; /** The pieces that the app took out of the field while typing, as tag fields do. */ taken?: string[] }
+  | { kind: 'yes'; got?: string; /** Some of the written text is missing. */ lost?: boolean; /** The pieces that the app took out of the field while typing, as tag fields do. */ taken?: string[]; /** What the field itself held right after the last character, if all of it went into one field that can be read. */ has?: string }
   | Exclude<Reception, { kind: 'yes' | 'missed' }>
   | { kind: 'refused'; why: string };
 
@@ -161,10 +167,14 @@ export interface Call {
   at: number;
   /** When the answer came. Missing if it has not come yet. */
   done?: number;
-  /** The answer has started to arrive but is not complete. */
-  begun?: boolean;
+  /** When the answer started to arrive, if it is not complete. */
+  begun?: number;
   /** It fetched something for the screen itself, such as a script or a new page. */
   file?: boolean;
+  /** What it has sent, one by one for each field. undefined if that cannot be read. It may have secrets in it. */
+  values?: () => string[] | undefined;
+  /** It only asks for something, although it is no GET: a GraphQL query. */
+  asks?: () => boolean;
 }
 
 export interface DeviceEvent {

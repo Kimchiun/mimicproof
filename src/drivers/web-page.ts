@@ -3,17 +3,17 @@ import type { Drawn, Hearing, Inspection, Option, Outcome, Point, Rect, Receptio
 /** A UiNode made smaller for sending. Common values are left out. */
 export interface PackedNode {
   id: string; up?: string; role: Role; testId?: string; text?: string; own?: string; written?: UiNode['written']; aside?: string; silent?: 1; float?: UiNode['float']; covers?: string[]; live?: 1; /** 1 means the same as text. */ line?: 1 | string; spot?: number; prose?: 1; rich?: 1; called?: 1; drawn?: string; hint?: 1; /** 1 means the same as text. */ name?: string | 1; value?: string;
-  at: [number, number, number, number]; /** A word tells why it is not visible. */ hidden?: 1 | 'cut' | 'faint' | 'empty'; faint?: 1; dim?: number; off?: 1; editable?: 1; unsupported?: 'choose' | 'upload'; secure?: 1; checked?: boolean; focused?: 1; moving?: 1; row?: 1; cell?: number; /** The place in Page.kinds. */ kind: number; anchor?: 1;
+  at: [number, number, number, number]; /** A word tells why it is not visible. */ hidden?: 1 | 'cut' | 'faint' | 'empty'; faint?: 1; dim?: number; off?: 1; editable?: 1; unsupported?: 'choose' | 'upload'; secure?: 1; search?: 1; checked?: boolean; focused?: 1; moving?: 1; row?: 1; cell?: number; /** The place in Page.kinds. */ kind: number; anchor?: 1;
 }
 /** Where the browser has drawn the text of a ::before or ::after. lines: from and to are places in the text. host is where the element it belongs to was at that time. */
 export interface TextPlace { text: string; lines: { from: number; to: number; at: Rect }[]; box?: Rect; host?: Rect }
 /** slots: how many slots can be seen from inside the page. */
-export interface Page { nodes: PackedNode[]; kinds: string[]; unseen: { id: string; what: string }[]; slots: number; revision: number; settled: boolean; calm?: boolean; blank?: boolean; width: number; height: number }
+export interface Page { nodes: PackedNode[]; kinds: string[]; unseen: { id: string; what: string }[]; slots: number; address: string; born: string; revision: number; settled: boolean; calm?: boolean; blank?: boolean | 'picture'; width: number; height: number }
 
 export const unpack = (n: PackedNode, kinds: string[]): UiNode => ({
   id: n.id, parent: n.up, role: n.role, testId: n.testId, name: n.name === 1 ? n.text : n.name, text: n.text, own: n.own, written: n.written, aside: n.aside, silent: n.silent && true, float: n.float, covers: n.covers, live: n.live && true, rich: n.rich && true, called: n.called && true, line: n.line === 1 ? n.text : n.line, spot: n.spot, prose: n.prose && true, drawn: n.drawn, hint: n.hint && true, value: n.value,
   bounds: { x: n.at[0], y: n.at[1], width: n.at[2], height: n.at[3] },
-  visible: !n.hidden, hiddenBy: n.hidden === 1 ? undefined : n.hidden, faint: n.faint && true, dim: n.dim, enabled: !n.off, editable: !!n.editable, unsupported: n.unsupported, secure: !!n.secure, checked: n.checked, focused: n.focused && true, moving: n.moving && true, row: n.row && true, cell: n.cell, kind: kinds[n.kind], anchor: n.anchor && true,
+  visible: !n.hidden, hiddenBy: n.hidden === 1 ? undefined : n.hidden, faint: n.faint && true, dim: n.dim, enabled: !n.off, editable: !!n.editable, unsupported: n.unsupported, secure: !!n.secure, search: n.search && true, checked: n.checked, focused: n.focused && true, moving: n.moving && true, row: n.row && true, cell: n.cell, kind: kinds[n.kind], anchor: n.anchor && true,
 });
 
 export interface PageAgent {
@@ -624,6 +624,7 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
         unsupported: e instanceof HTMLSelectElement || e instanceof HTMLOptionElement ? 'choose' : input?.type === 'file' ? 'upload' : undefined,
         editable: typed && !(input as HTMLInputElement | null)?.readOnly ? 1 : undefined,
         rich: rich ? 1 : undefined,
+        search: input && (e.matches('[type=search],[role=searchbox]') || e.closest('search,[role=search]')) ? 1 : undefined,
         called: input && !e.getAttribute('aria-label') && !e.getAttribute('aria-labelledby') && [...input.labels ?? []].some(pennedIn) ? 1 : undefined,
         checked: tick ? (e as HTMLInputElement).checked : e.hasAttribute('aria-checked') ? e.getAttribute('aria-checked') === 'true' : undefined,
         focused: e === focus && e !== document.body ? 1 : undefined,
@@ -650,7 +651,7 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
     if (document.body) visit(document.body, { hidden: false, off: false, label: false, moving: false, alpha: parseFloat(getComputedStyle(document.documentElement).opacity), rich: false, reach: page, dx: 0, dy: 0, spot: 0, kids: new Map() });
     if (stopped) return undefined;
     overlaps(nodes, lined, layers);
-    return { nodes, kinds: [...kinds.keys()], unseen, slots: slotsNow(), revision, width: innerWidth, height: innerHeight };
+    return { nodes, kinds: [...kinds.keys()], unseen, slots: slotsNow(), address: location.pathname + location.search, born: epoch, revision, width: innerWidth, height: innerHeight };
   };
 
   const frame = () => new Promise((r) => requestAnimationFrame(r));
@@ -697,9 +698,14 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
       settling = false;
     }
     const page = readOnce(), bare = !page.unseen.length && !page.nodes.some((n) => n.line !== undefined && !n.hidden) && document.body && !draws(document.body);
-    return JSON.stringify({ ...page, settled, calm: calm || undefined, blank: bare || undefined });
+    return JSON.stringify({ ...page, settled, calm: calm || undefined, blank: bare ? (papered() ? 'picture' : true) : undefined });
   };
 
+  /** Whether there is a picture behind the whole page. A color or a gradient is no picture, and an app that has crashed leaves it, too. */
+  const papered = (): boolean => [document.documentElement, document.body].some((e) => [undefined, ...DRAWN].some((which) => {
+    const s = getComputedStyle(e, which);
+    return (!which || !/^(none|normal)$/.test(s.content)) && s.display !== 'none' && s.visibility === 'visible' && s.opacity !== '0' && s.backgroundImage.includes('url(');
+  }));
   /** Whether anything inside is drawn that is not text. The background of a box as large as the screen does not count, since an app that has crashed may leave that. */
   const draws = (box: Element): boolean => [...kids(box)].some((e) => {
     const s = getComputedStyle(e), r = e.getBoundingClientRect(), seen = (color: string) => !/^transparent$|, 0\)$|\/ 0\)$/.test(color);
@@ -2123,13 +2129,13 @@ export function installPageAgent(key: string, compareTyped: (typed: string, got:
         if (/^[\s,;]$/.test(c) && held && !value() && compareTyped(left.join(''), held) !== 'lost') { tags.push(held.trim()); left = []; } else left.push(c);
       }
       if (!(e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement)) return { kind: 'yes' };
-      const got = value(), before = left.join('').slice(0, -chars.at(-1)!.length);
+      const got = value(), one = used.length === 1 && e.type !== 'password' && { has: got }, before = left.join('').slice(0, -chars.at(-1)!.length);
       let how = compareTyped(left.join(''), got);
-      if (how === 'same' && tags.length) return { kind: 'yes', got, taken: tags };
-      if (how === 'same') return { kind: 'yes' };
+      if (how === 'same' && tags.length) return { kind: 'yes', got, taken: tags, ...one };
+      if (how === 'same') return { kind: 'yes', ...one };
       // After the last digit of a code or a comma, the app may take the text and empty the field. If it was fine up to that point, nothing is missing.
       if (!got && before && compareTyped(before, held) !== 'lost') how = 'changed';
-      return { kind: 'yes', got: (e as HTMLInputElement).type === 'password' ? '•'.repeat([...got].length) : got, lost: how === 'lost' };
+      return { kind: 'yes', got: (e as HTMLInputElement).type === 'password' ? '•'.repeat([...got].length) : got, lost: how === 'lost', ...one };
     },
     cover: (ids) => {
       const add = (e: Element) => {

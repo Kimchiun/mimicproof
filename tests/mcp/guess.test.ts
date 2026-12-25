@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { resolve } from 'node:path';
 import { test } from 'node:test';
+import { unmarked } from '../people.ts';
 import { Project, configFor, connect, site, type Said } from './tool.ts';
 
 const PAGE = `<!doctype html><title>Shop</title><h1>Shop</h1><label>Password <input type=password></label><label>Search <input></label>
@@ -143,3 +146,49 @@ test('No call tells whether the AI tool has guessed what is in a field, or the b
   } finally { await tool.close(); await p.remove(); await app.close(); }
 });
 
+/** A list that keeps what is added only while the page is open, unless "Add for good" is tapped. "Add and lose" takes the new row back, and so does "Add and tell", which then shows a new text. */
+const LIST = (secret: string) => `<!doctype html><title>Shop</title><h1>Shop</h1><p>Balance of Hwangbo Minsu</p><p>Key for Jordan ${secret}</p><label>Item <input id=n></label><label>Note <input id=m></label><label>Password <input type=password id=k></label><ul id=L><li>Apple</li><li>Pear</li></ul>
+<script>const row=(t)=>{const l=document.createElement('li');l.textContent=t;L.append(l);n.value='';return l},post=(b)=>fetch('/save',{method:'POST',body:JSON.stringify(b)});for(const t of JSON.parse(localStorage.all||'[]'))row(t)</script>
+<button onclick="row(n.value)">Add</button><button onclick="localStorage.all=JSON.stringify([n.value]);row(n.value)">Add for good</button><button onclick="const l=row(n.value);setTimeout(()=>l.remove(),400)">Add and lose</button><button onclick="const l=row(n.value);setTimeout(()=>{l.remove();o.textContent='Meeting with Dooly at noon'},400)">Add and tell</button>
+<button onclick="post({password:k.value});o.textContent='Signed in'">Sign in</button><button onclick="post({key:'${secret}',session:'quartz88lamp'});o.textContent='Sent'">Send</button><p id=o></p>
+<label>Nick <input oninput="o.textContent='Meeting with Dooly at noon';setTimeout(()=>fetch('/later',{method:'POST'}).then(()=>{document.body.innerHTML='<h1>Orders</h1><p>Address</p>'}),300)"></label>`;
+/** What an AI tool gets that runs the command itself. */
+const byAi = (p: Project, env: Record<string, string>) => new Promise<string>((done) => { execFile(process.execPath, [resolve('src/cli.ts'), 'test', 'tests/guess.yaml'], { cwd: p.root, env: { ...unmarked(), ...p.env, ...env, AI_AGENT: 'x', MIMICPROOF_LANG: 'en' } as NodeJS.ProcessEnv }, (_e, out, err) => done(out + err)); });
+const LONG = 'mango47tree-Blue', PIN = '482177';
+/** What is typed: a right guess, and a wrong one of the same length. */
+const GUESSES: { name: string; secret?: string; right: string; wrong: string; steps: string[] }[] = [
+  { name: 'the beginning of a password that is sent', right: 'mango47tr', wrong: 'mango47tx', steps: ['type: { into: Item, text: * }', 'tap: Add', 'type: { into: Note, text: * }', 'type: { into: Password, env: SHOP_PASSWORD }', 'tap: Sign in', 'expect: { visible: Signed in }', 'expect: { visible: * }'] },
+  { name: 'all of a key that is sent', right: LONG, wrong: LONG.replace('4', '5'), steps: ['type: { into: Item, text: * }', 'tap: Add', 'type: { into: Note, text: * }', 'tap: Send', 'expect: { visible: Sent }', 'expect: { visible: * }'] },
+  { name: 'the beginning of a key that is sent, and that MimicProof does not know', right: 'quartz88la', wrong: 'quartz88lx', steps: ['type: { into: Item, text: * }', 'tap: Add', 'type: { into: Note, text: * }', 'tap: Send', 'expect: { visible: Sent }', 'expect: { visible: * }'] },
+  { name: 'a short password among many', secret: PIN, right: 'x482176x482177x', wrong: 'x482176x482179x', steps: ['type: { into: Item, text: * }', 'tap: Add', 'type: { into: Password, env: SHOP_PASSWORD }', 'tap: Sign in', 'expect: { visible: Signed in }', 'expect: { visible: * }'] },
+  { name: 'a short password among many, and the app is opened again', secret: PIN, right: 'x482176x482177x', wrong: 'x482176x482179x', steps: ['type: { into: Item, text: * }', 'tap: Add for good', 'type: { into: Password, env: SHOP_PASSWORD }', 'tap: { text: Sign in }', 'expect: { visible: * }', 'open', 'expect: { visible: * }'] },
+  { name: 'the beginning of a secret on the screen', right: 'mango47tr', wrong: 'mango47tx', steps: ['type: { into: Item, text: * }', 'tap: Add and lose', 'expect: { visible: * }', 'expect: { notVisible: Error }'] },
+  { name: 'a name in a longer text on the screen', right: 'Hwangbo Minsu', wrong: 'Kwangbo Minsu', steps: ['type: { into: Item, text: * }', 'tap: Add and lose', 'expect: { visible: * }', 'expect: { notVisible: Error }'] },
+  { name: 'a word in one line with a secret', right: 'Jordan', wrong: 'Jorden', steps: ['type: { into: Item, text: * }', 'tap: Add and lose', 'expect: { visible: * }', 'expect: { notVisible: Error }'] },
+  { name: 'a word of a longer text that comes up when the row goes', right: 'Dooly', wrong: 'Dolly', steps: ['type: { into: Item, text: * }', 'tap: Add and tell', 'expect: { visible: * }', 'expect: { notVisible: Error }'] },
+  { name: 'a word of a text that comes up while someone types, before the app goes on', right: 'Dooly', wrong: 'Dolly', steps: ['type: { into: Nick, text: * }', 'expect: { visible: { role: textbox, name: Nick }, value: * }'] },
+  { name: 'the beginning of a name on the screen', right: 'Hwang', wrong: 'Kwang', steps: ['type: { into: Item, text: * }', 'tap: Add and lose', 'expect: { visible: * }', 'expect: { notVisible: Error }'] },
+];
+
+for (const [name, seen] of [['with names only', 'names'], ['with all text', 'text'], ['for the command, before the app is allowed', 'off']] as const) test(`Tests that type one guess after the other tell nothing: ${name}`, { concurrency: 3 }, async (t) => {
+  // Allowing an app changes the environment of this process for a moment, so one after the other.
+  const ready: (() => Promise<void>)[] = [];
+  for (const one of GUESSES) {
+    const secret = one.secret ?? LONG, app = await site((path, q, answer) => { if (path === '/save') q.resume(); if (path === '/later') { setTimeout(() => answer.end('{}'), 900); return undefined; } return LIST(LONG); });
+    const p = await Project.create({ 'mimicproof.config.yaml': configFor({ shop: { url: app.url, more: `    test_only: true\n${seen === 'off' ? '' : `    ai: ${seen}\n`}` } }, 'timeoutMs: 1000\n') }), told: string[] = [];
+    if (seen !== 'off') await p.let('shop', seen);
+    const tool = seen === 'off' ? undefined : await connect(p, { env: { SHOP_PASSWORD: secret } });
+    ready.push(() => t.test(one.name, async () => { try {
+      for (const guess of [one.right, one.wrong]) {
+        await p.write('tests/guess.yaml', YAML(...one.steps.map((s) => s.replace('*', `"${guess}"`))));
+        const said = tool ? (await tool.call('run_tests', { files: ['tests/guess.yaml'] })).text : await byAi(p, { SHOP_PASSWORD: secret });
+        assert.match(said, /Signed in|"passed": 1|"failed": 1|1 test/, said);
+        // The words of a file are hidden where they are a secret. That is told apart from what the app has.
+        // How long it kept watching is only told from one second on. Here it is about that long for both.
+        told.push(said.replaceAll(guess, 'GUESS').replaceAll(guess.replace(secret, '(hidden value)'), 'GUESS').replace(/app-data \w+/g, 'app-data').replace(/mimicproof-report[\\/][^"\s]+/g, 'report').replace(/\d+(?:\.\d+)?m?s\b/g, 'time').replace(/ *INFO +Kept watching for time.*\n/g, ''));
+      }
+      assert.equal(told[0], told[1]);
+    } finally { await tool?.close(); await p.remove(); await app.close(); } }));
+  }
+  await Promise.all(ready.map((go) => go()));
+});

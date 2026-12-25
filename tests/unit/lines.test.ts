@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { aftermath, chunksOf, judge, pastOf, screenOf, stays, textOf, whereIn, type Screen, type Window } from '../../src/core/lines.ts';
+import { aftermath, chunksOf, judge, pastOf, saysDoing, saysTrouble, screenOf, stays, textOf, whereIn, type Screen, type Window } from '../../src/core/lines.ts';
 
 const E = '저장하지 못했습니다';
 test('Words count as shown when they stand apart, even with other text next to them', () => {
@@ -118,4 +118,18 @@ test('Tells a message that came or went apart from a change to another screen', 
   assert.ok(stays(['담았습니다', ...list], ['상품 목록', '사과 2개', '바나나 2개', '배'], '담았습니다'));
   for (const now of [[], ['로그인해 주세요', '이메일'], ['상품 목록', '담긴 상품이 없습니다']]) assert.ok(!stays(['담았습니다', ...list], now, '담았습니다'), now.join());
   assert.ok(!stays(['담았습니다'], [], '담았습니다'));
+});
+
+test('A count of no errors is not an error', () => {
+  for (const s of ['10 sent, 0 failed', 'Failed: 0', '3 imported, no errors', '0 errors, 0 warnings', '\uc804\uc1a1 \uc131\uacf5 10\uac74, \uc804\uc1a1 \uc2e4\ud328 0\uac74', '0\uac74 \uc2e4\ud328', '\uc624\ub958 \uc5c6\uc74c']) assert.equal(saysTrouble(s), false, s);
+  for (const s of ['0 sent, 3 failed', 'Failed: 10', '20 failed', 'Error 0x8007', 'Payment failed 0 minutes ago', '\uc804\uc1a1 \uc2e4\ud328 10\uac74', '\uc131\uacf5 0\uac74, \uc2e4\ud328 3\uac74', '\uc624\ub958 0x80070005']) assert.equal(saysTrouble(s), true, s);
+  // A link to the help is not an error, either.
+  for (const [t, bad] of [['문제가 발생했습니다', true], ['문제가 생겼어요. 다시 시도해 주세요', true], ['문제가 생겼나요?', false], ['문제가 발생했다면 문의해 주세요', false]] as const) assert.equal(saysTrouble(t), bad, t);
+  // A long text of an app must not hold up the test.
+  const start = performance.now();
+  for (const w of ['\uc2e4\ud328', 'failed', '0', 'no']) saysTrouble(`${w}${' '.repeat(50_000)}x`);
+  assert.ok(performance.now() - start < 500, String(performance.now() - start));
+});
+test('"Not saved" does not count as "Saved"', () => {
+  for (const [t, done] of [['Saved', true], ['All changes saved', true], ['Saving', true], ['모두 저장했습니다', true], ['Not saved', false], ['Order not saved', false], ['Not connected', false], ["Wasn't sent", false], ['저장되지 않았습니다', false]] as const) assert.equal(saysDoing(t), done, t);
 });

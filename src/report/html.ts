@@ -21,6 +21,12 @@ function failedParts(tests: TestEntry[]): Markup | false {
   return test > 0 && markup` <small>(${tell(say().report.failedParts, failed.length - test, test)})</small>`;
 }
 
+/** What the app has said comes first. A new error must not get lost among notes that are there every day. */
+function passedParts(tests: TestEntry[]): Markup | false {
+  const r = say().report, all = (['app', 'test'] as const).map((f) => [r.todo[f], tests.filter((t) => t.todo === f).length] as const).filter(([, n]) => n > 0);
+  return all.length > 0 && markup` <small>(${all.map(([what, n], i) => markup`${i > 0 && raw(', ')}${tell(what, n)}`)})</small>`;
+}
+
 /**
  * One page that needs nothing else: no scripts, no fonts, no addresses. It still has the marks around everything from outside (words.ts), and finished() takes them out.
  */
@@ -37,7 +43,7 @@ export function page(report: Report): string {
 <title>${tell(r.pageTitle, total, when)}</title><link rel="icon" href="${raw(ICON)}"><style>${raw(STYLE)}</style></head>
 <body>${groups.length > 0 && markup`<a class="skip" href="#test-1">${tell(r.skipTo)}</a>`}<div class="page${raw(many ? ' many' : '')}">
 <header class="top"><div class="brand"><svg viewBox="0 0 64 64" width="24" height="24" aria-hidden="true">${raw(LOGO)}</svg>${new Words(PRODUCT)}</div><time datetime="${raw(report.started.toISOString())}">${when}</time></header>
-<main><h1>${tell(r.tests, tests.length)}: ${counts(tests).map(({ status, words }, i) => markup`${i > 0 && raw(', ')}<span class="${raw(COLOR[status])}">${words}</span>${status === 'failed' && failedParts(tests)}`)}</h1><p class="run">${about}</p>${look.some((t) => t.picture) && markup`<p class="run">${tell(r.privacy)}</p>`}
+<main><h1>${tell(r.tests, tests.length)}: ${counts(tests).map(({ status, words }, i) => markup`${i > 0 && raw(', ')}<span class="${raw(COLOR[status])}">${words}</span>${status === 'failed' ? failedParts(tests) : status === 'passed' && passedParts(tests)}`)}</h1><p class="run">${about}</p>${look.some((t) => t.picture) && markup`<p class="run">${tell(r.privacy)}</p>`}
 <div class="split">${many && side(report, look, groups, told)}<div>${cards}${passed.length > 0 && passes(report, passed, !look.length)}</div></div></main>
 </div></body></html>
 `.code;

@@ -27,9 +27,10 @@ test('English messages contain no Korean, and both languages fill in the same va
 });
 
 test('Uses the right form for one and for many', () => {
-  const none = { noted: 0, blocked: 0, skipped: [] };
+  const none = { noted: 0, todo: { app: 0, test: 0 }, blocked: 0, skipped: [] };
   assert.equal(en.cli.summary({ ...none, total: 1, passed: 1, failed: 0 }), '1 test: 1 passed, 0 failed');
-  assert.equal(en.cli.summary({ total: 5, passed: 2, noted: 1, failed: 1, blocked: 1, skipped: ['a.yaml'] }), '5 tests: 2 passed (1 with notes), 1 failed, 1 could not be checked, 1 not run: a.yaml');
+  assert.equal(en.cli.summary({ total: 5, passed: 2, noted: 1, todo: { app: 0, test: 0 }, failed: 1, blocked: 1, skipped: ['a.yaml'] }), '5 tests: 2 passed (1 with notes), 1 failed, 1 could not be checked, 1 not run: a.yaml');
+  assert.equal(en.cli.summary({ ...none, total: 9, passed: 9, noted: 3, todo: { app: 1, test: 2 }, failed: 0 }), '9 tests: 9 passed (1 to look at in the app, 2 where the test needs a change, 3 with notes), 0 failed');
   assert.equal(en.engine.count(1, 2), 'Expected 1 element, got 2');
   assert.equal(en.engine.characters(1), '1 character');
 });

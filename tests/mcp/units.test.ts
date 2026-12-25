@@ -9,6 +9,7 @@ import { parse } from 'yaml';
 import { Refused } from '../../src/ai/watch.ts';
 import { StepFailure } from '../../src/core/engine.ts';
 import { EnvironmentError, OpenFailure, ToolError, UsageError } from '../../src/core/errors.ts';
+import type { RunResult } from '../../src/core/run.ts';
 import type { Driver, Snapshot, UiNode } from '../../src/core/types.ts';
 import { say } from '../../src/i18n/index.ts';
 import type { Item, Screen } from '../../src/look/screen.ts';
@@ -19,7 +20,7 @@ import { placeFor } from '../../src/mcp/save.ts';
 import { pack } from '../../src/mcp/server.ts';
 import { Secrets, isPassword } from '../../src/mcp/session.ts';
 import { withEntry } from '../../src/mcp/setup.ts';
-import { FORMATS, ROOM, changes, eventsOf, faultOf, fitting, noQuery, notesOf, rowsOf, unsure, whyOf, type Sight } from '../../src/mcp/share.ts';
+import { FORMATS, ROOM, changes, eventsOf, faultOf, fitting, noQuery, notesOf, resultOf, rowsOf, unsure, whyOf, type Sight } from '../../src/mcp/share.ts';
 import { belongs, watch, type Watch } from '../../src/ai/watch.ts';
 import { holdsValue, writings } from '../../src/core/written.ts';
 
@@ -61,6 +62,15 @@ test('What people write into the app is known by its lines, buttons and headings
   assert.deepEqual([...wrote].sort(), ['"the"', 'It was the best', 'My day', 'My day It was the best Read on', 'Read on']);
   assert.ok(holdsValue('name="the"', wrote) && !holdsValue('Wait for the button "Save"', wrote));
   assert.equal(writings({ ...snap, nodes: snap.nodes.slice(0, 1) }).size, 0);
+});
+
+test('If the browser hangs while it starts, an AI tool is not told that the app cannot be reached', () => {
+  const at = (message: string) => { const e = new EnvironmentError(message); return whyOf(faultOf(e, false), sight('names')).own; }, m = say();
+  assert.equal(at(m.driver.noStart), m.driver.noStart);
+  assert.equal(at(m.driver.unreachable('http://localhost:3000/', 'ECONNREFUSED')), m.mcp.notReached);
+  const ended = (error: string) => resultOf({ name: 'pay', status: 'blocked', steps: [{ title: 'Open', at: 0, ms: 1, error, stop: { why: 'environment' } }], events: [], refused: [], dialogs: [], notes: [], flaws: [], tasks: [] } as unknown as RunResult, ['Open'], sight('names'), () => false).own;
+  assert.deepEqual([ended(m.driver.noStart).why, ended(m.driver.noStart).next], [m.driver.noStart, m.mcp.next.browser]);
+  assert.equal(ended(m.driver.unreachable('http://localhost:3000/', '')).next, m.mcp.next.environment);
 });
 
 const fail = (condition: string, message: string) => { const e = Object.create(StepFailure.prototype) as StepFailure; Object.assign(e, { condition, detail: message }); Object.defineProperty(e, 'message', { value: message }); return e; };

@@ -15,6 +15,7 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.animation.LinearInterpolator
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.PopupWindow
@@ -22,6 +23,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.platform.ComposeView
+import androidx.core.widget.doAfterTextChanged
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 
@@ -176,9 +178,11 @@ class MainActivity : ComponentActivity() {
             "groupDisabled" -> put(group(false))
             // It looks ready, but tapping it does nothing yet.
             "deafThenOn" -> { val b = put(button("Pay", R.id.pay, null)); later("listening") { b.setOnClickListener { hit("pay") } } }
+            // The code is sent as soon as it is complete, and the field makes room for the next screen.
+            "code" -> put(EditText(this).apply { hint = "Code"; doAfterTextChanged { if (it?.length == 4) { note("holds Code \"$it\""); slot.removeAllViews(); put(pay()) } } }, Gravity.TOP, MATCH_PARENT)
             // Nobody can see it, but it works.
             "unseen" -> put(pay()).alpha = 0f
-            "composePlain", "composeDisabled", "composeDisabledThenOn", "composeVeil", "composeGlass", "composeGroupDisabled" -> put(ComposeView(this), Gravity.TOP, MATCH_PARENT, MATCH_PARENT).let { (it as ComposeView).setContent { Composed(screen, ready, ::hit, ::note) } }
+            "composePlain", "composeDisabled", "composeDisabledThenOn", "composeVeil", "composeGlass", "composeGroupDisabled", "composeForm" -> put(ComposeView(this), Gravity.TOP, MATCH_PARENT, MATCH_PARENT).let { (it as ComposeView).setContent { Composed(screen, ready, ::hit, ::note) } }
             "fields" -> Fields(this, slot).show()
             // Android only tells of the rows that are on the screen.
             "long" -> put(RecyclerView(this).apply {
@@ -212,7 +216,7 @@ class MainActivity : ComponentActivity() {
             "leave" -> put(button("Pay", R.id.pay) { hit("pay"); startActivity(packageManager.getLaunchIntentForPackage("dev.mimicproof.shop")) })
             // The other app is busy as soon as its window is up.
             "leaveBusy" -> put(button("Pay", R.id.pay) { hit("pay"); startActivity(packageManager.getLaunchIntentForPackage("dev.mimicproof.shop")!!.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK).putExtra("busy", "7000")) })
-            else -> if (screen.startsWith("toast")) Toasted(this, slot, ready).show(screen) else if (screen.startsWith("keyboard")) Keyboard(this, slot).show(screen) else Seen(this, slot).show(screen)
+            else -> if (screen.startsWith("lazy")) (put(ComposeView(this), Gravity.TOP, MATCH_PARENT, MATCH_PARENT) as ComposeView).setContent { Lazy(this, screen, ready) } else if (screen.startsWith("toast")) Toasted(this, slot, ready).show(screen) else if (screen.startsWith("keyboard")) Keyboard(this, slot).show(screen) else if (screen.startsWith("list")) Listed(this, slot, ready).show(screen) else Seen(this, slot).show(screen)
         }
     }
 

@@ -8,7 +8,7 @@ import { mayBeAllowed } from '../ai/env.ts';
 import { looksSecret } from '../core/secrets.ts';
 import type { Platform } from '../core/types.ts';
 import { android, answers, type Finding } from '../doctor.ts';
-import { launchBrowser } from '../drivers/web.ts';
+import { launchBrowser, withoutBrowser } from '../drivers/web.ts';
 import { say } from '../i18n/index.ts';
 import { nodeIsNew } from '../node.ts';
 import { cannotUse } from './draft.ts';
@@ -33,7 +33,7 @@ export async function checkSetup(host: Host, platform: Platform | undefined, env
   // Only what the apps need is checked. A browser is needed as long as there is no app.
   const used = config && Object.values(config.apps).some((a) => a.android) ? host.platforms.filter((p) => Object.values(config.apps).some((a) => a[p])) : ['web'], wants = (p: Platform) => host.platforms.includes(p) && (platform === undefined ? used.includes(p) : platform === p);
   if (wants('web')) {
-    try { const { browser, name } = await launchBrowser({}), version = browser.version(); await browser.close(); checks.push(good(`${name} ${version}`)); } catch { checks.push(bad(d.noBrowser, d.installBrowser)); }
+    try { const { browser, name } = await launchBrowser({}), version = browser.version(); await browser.close(); checks.push(good(`${name} ${version}`)); } catch (e) { checks.push(bad(d.noBrowser, withoutBrowser(e))); }
   }
   if (wants('android')) checks.push(...await android());
   const apps = config && await Promise.all(Object.entries(config.apps).map(async ([name, app]) => ({ name, ...await about(config, name, app, host.platforms) })));

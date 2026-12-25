@@ -1,6 +1,7 @@
 import { within } from '../ai/scope.ts';
 import { StepFailure, answering, isKnown, type Condition } from '../core/engine.ts';
 import { Asked, EnvironmentError, NotTested, OpenFailure, ToolError } from '../core/errors.ts';
+import type { Task } from '../core/advice.ts';
 import type { RunEvent, RunResult, StepResult, Stop } from '../core/run.ts';
 import { withoutTorn } from '../core/secrets.ts';
 import type { DeviceEvent } from '../core/types.ts';
@@ -70,26 +71,31 @@ function advice(message: string, sure: readonly string[]): string[] {
   return found;
 }
 
+/** The browser hung while it started, so nobody has asked the app anything yet. */
+const hung = (message: string): boolean => message.includes(say().driver.noStart);
 /** own: why it stopped, in general words. app: all that the engine has to say. */
 export function whyOf(f: Fault, sight: Sight): { own: string; app?: string } {
   const m = say(), app = f.refused || f.why === 'tool' ? undefined : cleared(f.message, sight, true);
   const own = f.refused ? f.message : f.asked ? m.mcp.asksFirst
     : f.why === 'app' ? (f.check && app === undefined && ALIKE.has(f.condition!) ? m.mcp.notAsExpected : m.condition[f.condition!])
-    : f.why === 'server' ? m.mcp.down(f.status!) : f.why === 'open' ? m.mcp.notOpened : f.why === 'environment' ? m.mcp.notReached : f.why === 'test' ? m.mcp.wrongStep : f.why === 'code' ? m.mcp.codeStopped : m.mcp.broke;
+    : f.why === 'server' ? m.mcp.down(f.status!) : f.why === 'open' ? m.mcp.notOpened : f.why === 'environment' ? (hung(f.message) ? m.driver.noStart : m.mcp.notReached) : f.why === 'test' ? m.mcp.wrongStep : f.why === 'code' ? m.mcp.codeStopped : m.mcp.broke;
   return { own: [own, ...(f.refused || f.asked ? [] : advice(f.message, sight.sure))].join('\n'), ...(app !== undefined && { app }) };
 }
 
 /** What could not be confirmed. titles: the steps so far. Their names are the words of the test. */
-export function notesOf(notes: readonly string[], titles: readonly string[], sight: Sight): { own: string[]; app: string[]; kept: number } {
-  const { engine: m, run } = say(), known = new Set([m.restless(2), m.unsurePlatform, run.noChecks, ...titles.map(m.alreadySo)]), own: string[] = [], app: string[] = [];
+export function notesOf(notes: readonly string[], titles: readonly string[], sight: Sight, tasks: readonly Task[] = []): { own: string[]; app: string[]; kept: number } {
+  const { engine: m, run } = say(), known = new Set([m.restless(2), m.unsurePlatform, run.noChecks, ...titles.map(m.alreadySo), ...titles.map(m.newScreen), ...titles.map(m.putAway)]), own: string[] = [], app: string[] = [];
   let kept = 0;
-  const unproven = run.unproven('').trimEnd();
+  const unproven = run.unproven('').trimEnd(), all = open(sight), stale = new Set(tasks.filter((t) => t.for === 'test' && (t.own !== undefined || (t.outdone && !tasks.some((o) => o.note === t.note && !o.outdone)))).map((t) => t.note));
   for (const n of new Set(notes)) {
+    if (stale.has(n)) continue;
     if (n.startsWith(unproven)) { own.push(unproven); continue; }
     if (madeFrom(n, run.leftAsking(HOLE, HOLE))) { const told = cleared(n, sight); own.push(say().mcp.leftAsking); if (told !== undefined) app.push(told); continue; }
     const gone = titles.find((t) => n.startsWith(m.onlyGone(t, '').trimEnd())), text = known.has(n) || gone !== undefined ? undefined : cleared(n, sight, true);
     if (known.has(n)) own.push(n); else if (gone !== undefined) own.push(m.onlyGone(gone, m.addAny)); else if (text !== undefined) app.push(text); else kept++;
   }
+  // That a check held before the step is what the test could have checked there, too. That the app has said no does not depend on any words of the test. After a visit to another site, it may be that one that said it.
+  own.push(...new Set(tasks.flatMap((t) => (t.own === undefined || (t.for === 'app' && (sight.watch.strayed || (all && app.some((a) => a === cleared(t.note ?? '', sight, true))))) ? [] : [t.own]))));
   return { own, app, kept };
 }
 
@@ -134,10 +140,10 @@ export function resultOf(r: RunResult, titles: readonly string[], sight: Sight, 
   if (step?.stop) {
     const told = reasonOf(step, check(at), sight);
     own.why = told.own;
-    own.next = told.asked ? m.next.answer : m.next[step.stop.why];
+    own.next = told.asked ? m.next.answer : hung(step.error!) ? m.next.browser : m.next[step.stop.why];
     if (told.app !== undefined) app.why = told.app;
   }
-  const rest = afterAway(sight), names = sight.scope === 'names', flaws = notesOf(r.flaws, titles, rest), notes = notesOf(r.notes, titles, rest), seen = eventsOf([...new Set([...r.events, ...r.refused, ...r.dialogs])], rest);
+  const rest = afterAway(sight), names = sight.scope === 'names', flaws = notesOf(r.flaws, titles, rest), notes = notesOf(r.notes, titles, rest, r.tasks), seen = eventsOf([...new Set([...r.events, ...r.refused, ...r.dialogs])], rest);
   if (r.flaws.length && !step) { own.why = [m.proves, ...flaws.own].join('\n'); own.next = flaws.own.includes(m.leftAsking) ? m.next.answerLast : m.next.proof; if (flaws.app.length) app.why = flaws.app.join('\n'); }
   if (notes.own.length) own.notes = notes.own;
   // How many there are, or only that there is one, would tell whether a word is somewhere on the screen.

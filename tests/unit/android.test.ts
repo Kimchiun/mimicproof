@@ -135,13 +135,14 @@ test('A toast that says only the words names nothing that was removed', async ()
     override async press() { if (++this.taps === this.pages.length - 1) this.told.push({ at: 0, source: 'app', level: 'info', message: this.says, toast: 'fresh', usual: true }); return { kind: 'yes' as const }; }
   }
   const cart = ['Cart', 'Total 3', 'Help'], full = [...cart, 'Sign in first'], list = ['Orders', 'Nothing yet', 'Profile'];
-  // A full stop says nothing about it either. Other words may, and so may a picture.
-  for (const [says, right] of [['Sign in first', false], ['Sign in first.', false], ['SIGN IN FIRST!', false], ['Sign in first / Removed', true]] as const) for (const pages of [[full, cart], [full, list, cart, cart]]) {
+  // A full stop says nothing about it either, and neither does a picture. Other words may, and so may a trash can or a tick.
+  for (const [says, right] of [['Sign in first', false], ['Sign in first.', false], ['SIGN IN FIRST!', false], ['⚠️ Sign in first', false], ['❌ Sign in first', false], ['Sign in first ×', false], ['Sign in first / Removed', true], ['🗑️ Sign in first', 'gone'], ['✓ Sign in first', 'gone']] as const) for (const pages of [[full, cart], [full, list, cart, cart]]) {
     const driver = new Moved([]), app = new App(driver, {}, 60);
     Object.assign(driver, { pages, says });
     for (let i = 1; i < pages.length; i++) await app.tap({ text: 'Pay' });
     const passed = await app.expect({ notVisible: { text: 'Sign in first' } }).then(() => true, (e) => { assert.ok(refused('matches', /sign in first/i)(e), String(e)); return false; });
-    assert.equal(passed, right, JSON.stringify([says, pages.length]));
+    // Without a line that went away in the last tap, any toast counts that has the words alone.
+    assert.equal(passed, right === 'gone' ? pages.length === 2 : right, JSON.stringify([says, pages.length]));
   }
 });
 
@@ -307,4 +308,46 @@ test('A toast that goes away by itself is no sign that the app has moved on', as
   const box = { text: 'Gift wrap' }, app = new App(new Over({ press: 0, look: 0 }, 300), {}, 1_500);
   await app.tap(box);
   await assert.rejects(app.expect({ visible: box, checked: true }), (e) => e instanceof StepFailure && e.message.includes(say().engine.turnedBack));
+});
+
+/** A list that gets one more row after a tap. A moment later, that row is not on the screen any more. more: the list can be scrolled then. */
+class Rows extends FakeDriver {
+  tapped = Infinity; typed = '';
+  readonly row: string; readonly more: boolean;
+  constructor(row: string, more: boolean) { super([]); this.row = row; this.more = more; }
+  override async snapshot() {
+    const since = Date.now() - this.tapped, there = since >= 0 && since < 400, text = (id: string, parent: string, words: string) => [node({ id, parent, role: 'other' }), node({ id: `${id}t`, parent: id, role: 'text', text: words })];
+    return { revision: since < 0 ? (this.typed ? 1 : 0) : there ? 2 : 3, settled: true, viewport: { x: 0, y: 0, width: 400, height: 800 }, nodes: [
+      node({ id: 'f', role: 'textbox', name: 'Comment', editable: true, value: this.typed }), node({ id: 'b', text: 'Post', name: 'Post' }), node({ id: 'l', role: 'list', ...(this.more && !there && { more: true }) }),
+      ...text('r1', 'l', 'First'), ...text('r2', 'l', 'Second'), ...(there ? text('r3', 'l', this.row) : [])] };
+  }
+  override async waitForChange(_since: number, ms: number) { await wait(Math.min(ms, 50)); return 'timeout' as const; }
+  override async press(id: string) { if (id === 'b') this.tapped = Date.now(); return super.press(id); }
+  override async perform(i: Input) { if (i.kind === 'text') this.typed = i.text; return super.perform(i); }
+}
+
+test('A row that may only be out of view in a list is not called lost', async () => {
+  for (const more of [false, true]) {
+    const app = new App(new Rows('Milk tea', more), {}, 1_000);
+    await app.open();
+    await app.type({ role: 'textbox' }, 'Milk tea');
+    await app.tap({ text: 'Post' });
+    await app.expect({ visible: { text: 'Milk tea' } });
+    const check = app.expect({ notVisible: { text: 'Error' } }), lost = say().engine.notKept(`text="Milk tea"`);
+    if (more) await check; else await assert.rejects(check, (e) => e instanceof StepFailure && e.message.includes(lost));
+    app.finish(!more);
+    assert.equal(app.notes.some((n) => n.includes('지켜보는 동안 사라짐')), more, app.notes.join());
+  }
+});
+
+test('An error in a list is only told when it has gone away and not when it may be out of view', async () => {
+  for (const more of [false, true]) {
+    const app = new App(new Rows('Connection failed', more), {}, 1_000);
+    await app.open();
+    await app.tap({ text: 'Post' });
+    await app.expect({ visible: { text: 'First' } });
+    await app.expect({ notVisible: { text: 'Error' } });
+    app.finish();
+    assert.deepEqual(app.tasks.filter((t) => t.for === 'app').length, more ? 0 : 1, app.notes.join());
+  }
 });

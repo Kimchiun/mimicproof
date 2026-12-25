@@ -14,7 +14,7 @@ export const hides = (...secrets: string[]) => (s: string) => secrets.reduce((te
 export function ran(name: string, titles: string[], results: Partial<StepResult>[] = titles.map(() => ({})), more: Partial<RunResult> = {}, over: Partial<Ran> = {}): Ran {
   const file = over.file ?? join(CWD, 'tests', `${name}.yaml`), steps = titles.map((title, i): Step => ({ title, file, line: i + 4, run: async () => {} }));
   const done = results.map((r, i): StepResult => ({ title: titles[i]!, file, line: i + 4, at: 1_000 * i, ms: 500, ...r }));
-  return { name, file, app: 'shop', address: 'http://localhost:3000/', platform: 'web', steps, result: { name, status: done.some((s) => s.error !== undefined) ? 'failed' : 'passed', steps: done, flaws: [], notes: [], watchedMs: 0, againMs: 0, events: [], refused: [], dialogs: [], redact: (s) => s, ...more }, ...over };
+  return { name, file, app: 'shop', address: 'http://localhost:3000/', platform: 'web', steps, result: { name, status: done.some((s) => s.error !== undefined) ? 'failed' : 'passed', steps: done, flaws: [], notes: [], tasks: [], watchedMs: 0, againMs: 0, events: [], refused: [], dialogs: [], redact: (s) => s, ...more }, ...over };
 }
 export const run = (all: Ran[], over: Partial<Run> = {}): Run => ({ started: new Date(2026, 11, 24, 7, 5), ms: 12_300, version: '0.1.0', ran: all, skipped: [], cwd: CWD, root: CWD, options: ['--platform', 'web'], ...over });
 

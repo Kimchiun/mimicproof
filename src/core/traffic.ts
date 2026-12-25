@@ -36,7 +36,7 @@ export function callsAfter(calls: Call[], pressed: number): { sent: Call[]; wait
  * Whether a request that is still open after the time limit looks like a connection that waits for news. Either its answer has already started to arrive,
  * or it is a GET, which changes nothing, and the tap has clearly worked (moved: another request was answered or the screen changed). This keeps it apart from an answer to the tap that has not come yet.
  */
-export const listening = (c: Call, sent: readonly Call[], moved: boolean): boolean => c.begun === true || (c.to.startsWith('GET ') && (moved || sent.some((o) => o.done !== undefined)));
+export const listening = (c: Call, sent: readonly Call[], moved: boolean): boolean => c.begun !== undefined || (c.to.startsWith('GET ') && (moved || sent.some((o) => o.done !== undefined)));
 
 /** Whether they were sent at even intervals. If the button sent one more to the same address, one of two neighboring intervals is less than half as long. */
 function steady(times: number[]): boolean {

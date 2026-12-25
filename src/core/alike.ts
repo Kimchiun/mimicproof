@@ -12,3 +12,6 @@ export const plain = (s: string): string => s.normalize('NFC')
 
 /** Whether both exist and read as the same text. */
 export const reads = (a: string | undefined, b: string | undefined): boolean => a !== undefined && b !== undefined && plain(a) === plain(b);
+
+/** Without its numbers, a clock is always the same text. */
+export const numberless = (s: string): string => s.replace(/\d[\d.,]*/g, '#');
