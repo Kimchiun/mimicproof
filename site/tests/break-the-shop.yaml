@@ -1,16 +1,18 @@
-name: Breaking the shop turns the page red and shows the reason
+name: People can break the shop, and the page says what the engine says
 app: homepage
 steps:
   - open: { reset: true }
-  - expect: { visible: { id: result }, text: All 14 steps passed. }
+  - scrollTo: Run the test
+  - expect: { visible: { id: answer }, text: "Ready. Break something, or run the test as it is." }
+  - tap: Run the test
+  - expect: { visible: { id: answer }, text: All 14 steps passed. }
   - tap: Wrong price
-  - expect: { visible: { id: result }, text: 'Check id="price": not what the test expects. Expected text "$4.50", got "$45.00"' }
-  - expect: { visible: "1 test: 0 passed, 1 failed" }
-  - expect: { visible: { role: radio, name: Wrong price }, checked: true }
-  - tap: Loading never ends
-  - expect: { visible: { id: result }, text: 'Type into field "Recipient": another element is in the way. textbox id="recipient" name="Recipient" (420,83 440x44)' }
-  - tap: Play again
-  - expect: { visible: "1 test: 0 passed, 1 failed" }
-  - tap: Nothing
-  - expect: { visible: { id: result }, text: All 14 steps passed. }
-  - expect: { visible: "1 test: 1 passed, 0 failed" }
+  - expect: { visible: { id: answer }, text: 'Check id="price": not what the test expects. Expected text "$4.50", got "$45.00"' }
+  - tap: { role: button, name: Nothing }
+  - expect: { visible: { id: answer }, text: All 14 steps passed. }
+  - tap: Hide
+  - expect: { visible: { id: answer }, text: Now click something in the shop. }
+  - tap: { role: button, name: Your order is complete }
+  - expect: { visible: “Your order is complete” cannot be seen }
+  - tap: Run the test
+  - expect: { visible: { id: answer }, text: 'Check text="Your order is complete": the element is not visible. heading id="done" name="Your order is complete" (20,139 400x34) - transparent' }

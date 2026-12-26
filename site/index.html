@@ -28,8 +28,9 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
-<script>document.documentElement.className = (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'js' : 'js wait') + (/[?&]lang=(?!en\b)\w/.test(location.search) ? ' foreign' : '')</script>
+<script>document.documentElement.className = (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'js' : 'js wait') + (/[?&]lang=(?!en\b)\w/.test(location.search) ? ' foreign' : '') + (/^http/.test(location.protocol) && Element.prototype.checkVisibility && !/[?&]recorded\b/.test(location.search) ? ' live' : '')</script>
 <script src="runs.js" defer></script>
+<script src="lab.js" defer></script>
 <script src="page.js" defer></script>
 </head>
 <body>
@@ -39,7 +40,7 @@
   <a class="brand" href="#main"><svg viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 53V15M55 53V31" stroke="currentColor"/><path class="tail" d="M9 15l19 22L55 11"/></g></svg>MimicProof</a>
   <nav>
     <a class="wide" href="#problems" data-t="nav.problems">Why it exists</a>
-    <a class="wide" href="#words-to-learn" data-t="nav.words">The ten words</a>
+    <a class="wide" href="#words-to-learn" data-t="nav.words">The twelve words</a>
     <a class="wide" id="nav-status" href="#status" data-t="nav.status">What works today</a>
     <details class="langs js-only">
       <summary id="language"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9.5"/><path d="M2.5 12h19M12 2.5c-6 5.5-6 13.5 0 19M12 2.5c6 5.5 6 13.5 0 19"/></svg><span class="unseen" data-t="nav.language">Language</span><span class="now" translate="no">English</span></summary>
@@ -78,7 +79,63 @@
     </div>
   </section>
 
-  <section class="board" id="demo" aria-labelledby="demo-title">
+  <div id="demo">
+  <!-- The bench: people break the shop, and the real engine tests it here. It needs a web address; otherwise the recorded board below takes its place. -->
+  <section class="lab" aria-labelledby="lab-title">
+    <div class="pitch">
+      <h2 id="lab-title" data-t="lab.title">Break this shop</h2>
+      <p data-t="lab.what">Pick a tool, click something in the shop, and run the test. Nothing here is recorded: the real MimicProof engine runs in your browser.</p>
+    </div>
+    <div class="bench">
+      <div class="belt">
+        <div class="tools" role="group" aria-labelledby="lab-title">
+          <button type="button" data-tool="rename" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6M12 4v16M9 20h6M4 8v8M20 8v8"/></svg><span data-t="lab.rename">Rename</span></button>
+          <button type="button" data-tool="hide" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18M10.6 6.2A9.8 9.8 0 0 1 12 6c6 0 9 6 9 6a15 15 0 0 1-2.4 3.1M6.4 7.4A15 15 0 0 0 3 12s3 6 9 6a9 9 0 0 0 4-.9M10 10a3 3 0 0 0 4 4"/></svg><span data-t="lab.hide">Hide</span></button>
+          <button type="button" data-tool="cover" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h12v12H3zM8 8V4h13v12h-6"/></svg><span data-t="lab.cover">Cover</span></button>
+          <button type="button" data-tool="off" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v9M6.6 6.6a8 8 0 1 0 10.8 0"/></svg><span data-t="lab.off">Switch off</span></button>
+          <button type="button" data-tool="dead" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-4 5.7M10 16.7A6 6 0 0 1 6 11V8M12 17v4M4 21L20 5"/></svg><span data-t="lab.dead">Unplug</span></button>
+          <i class="gap"></i>
+          <button type="button" data-flip="slow" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v5l3.5 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0"/></svg><span data-t="lab.slow">Slow day</span></button>
+          <button type="button" data-flip="layout" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h12l-3-3M20 17H8l3 3"/></svg><span data-t="lab.layout">New layout</span></button>
+        </div>
+        <button type="button" id="run"><span data-t="lab.run">Run the test</span><span data-t="lab.stop">Stop</span></button>
+      </div>
+      <div class="store">
+        <ol class="screens" translate="no"><li><button type="button">Log in</button></li><li><button type="button">Products</button></li><li><button type="button">Banana</button></li><li><button type="button">Checkout</button></li><li><button type="button">Done</button></li></ol>
+        <div class="counter"><iframe title="The example shop" data-t="lab.frame"></iframe><div class="over"><i class="halo" hidden></i><svg class="hand" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2l15 11.5-6.6.9 3.8 7-3 1.6-3.7-7.1L4 20.5z" fill="#16324a" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg><div class="spots"></div></div></div>
+      </div>
+      <div class="said">
+        <ul class="did"></ul>
+        <p class="answer" role="status"><i></i><span id="answer" data-t="lab.ready">Ready. Break something, or run the test as it is.</span></p>
+        <pre id="reason" translate="no"></pre>
+        <p id="hint" hidden></p>
+      </div>
+      <div class="sheet">
+        <p class="tab"><b translate="no">order.yaml</b> <span data-t="lab.edit">You can change the test, too</span></p>
+        <div class="paper"><pre class="paint" aria-hidden="true" translate="no"></pre><textarea id="test" aria-label="The test" data-t="lab.test" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" translate="no">name: A customer can order a banana
+app: shop
+steps:
+  - open: { reset: true }
+  - type: { into: Email, text: test@example.com }
+  - type: { into: Password, env: SHOP_PASSWORD }
+  - tap: Log in
+  - expect: { visible: Products }
+  - tap: Banana
+  - expect: { visible: { id: price }, text: $4.50 }
+  - tap: Order
+  - type: { into: Recipient, text: Alex Kim }
+  - type: { into: Address, text: 1 Main Street }
+  - tap: Leave at the door
+  - expect: { visible: { role: checkbox }, checked: true }
+  - tap: Pay
+  - expect: { visible: Your order is complete }</textarea></div>
+      </div>
+    </div>
+    <div class="made"><p id="made-title" data-t="lab.made">Or take one of these bugs:</p><div role="group" aria-labelledby="made-title"></div></div>
+    <p class="small" data-t="lab.small">This is the engine of <span class="version">the published version</span>. Here a step waits up to 3 seconds, and on your computer up to 10. This page sends the clicks itself, while the installed tool uses the mouse and keyboard of Chrome.</p>
+  </section>
+
+  <section class="board" aria-labelledby="demo-title">
     <fieldset class="switches">
       <legend id="demo-title" data-t="demo.question">Break the example shop. What is wrong with it today?</legend>
       <div>
@@ -135,8 +192,9 @@
         <pre translate="no"><code id="terminal"></code></pre>
       </details>
     </div>
-    <p id="live" class="unseen" role="status"></p>
   </section>
+  </div>
+  <p id="live" class="unseen" role="status"></p>
 </div>
 
 <section class="band" id="problems">
@@ -154,6 +212,7 @@
         <li data-t="p1.check5">really receives the tap</li>
       </ul>
       <p data-t="p1.sleep">It goes on as soon as all five are true. You never write a wait.</p>
+      <button type="button" class="quiet try" data-try="slow" data-t="lab.try">Try it in the shop</button>
     </div>
     <figure class="js-only">
       <figcaption data-t="p1.caption">The same test on the example shop as usual, and on a slow day when “Loading” covers every new screen for 1.6 seconds. Both pass. One recorded run each.</figcaption>
@@ -167,7 +226,8 @@
   <article class="problem">
     <div class="split">
       <h3 data-t="p2.title">The app is broken, but the test passes.</h3>
-      <p data-t="p2.what">The words are in the page, yet no one can see them. MimicProof checks what people can see, so text that is fully transparent, cut off or covered does not count. When it cannot tell whether something covers the text, it says so in a note.</p>
+      <p data-t="p2.what">The words are in the page, yet no one can see them. MimicProof checks what people can see, so text that is fully transparent, cut off or covered does not count. When it cannot tell whether something covers the text, it says so in a note. And if a message such as “Could not save” pops up and the test still passes, the result tells you after which step.</p>
+      <button type="button" class="quiet try" data-try="hide" data-t="lab.try">Try it in the shop</button>
     </div>
     <figure class="same">
       <figcaption><span data-t="p2.same">All four pages contain the same line:</span> <code translate="no">&lt;h1&gt;Your order is complete&lt;/h1&gt;</code></figcaption>
@@ -184,19 +244,22 @@
     <div class="split">
       <h3 data-t="p3.title">It is red, and nobody knows why.</h3>
       <p data-t="p3.what">A failure explains itself, so you can tell a developer what broke without running it all again. This one is from the day the Pay button became “Pay later”.</p>
+      <button type="button" class="quiet try" data-try="rename" data-t="lab.try">Try it in the shop</button>
     </div>
     <dl class="notes">
       <dt data-t="p3.condition">What was not true</dt>
       <dd data-said="pay-later" translate="no">Tap text="Pay": the element is not on the screen.</dd>
       <dt data-t="p3.similar">What looks similar</dt>
       <dd data-said="pay-later" translate="no">- button name="Pay later" (420,410 440x51)</dd>
-      <dt data-t="p3.before">What happened just before</dt>
-      <dd data-said="pay-later" translate="no">Last tapped: text name="Leave at the door" (420,223 440x28). No text on the screen has changed since</dd>
       <dt data-t="p3.waited">How long it waited, and for what</dt>
       <dd data-said="pay-later" translate="no">Waited 10.0s (the element is not on the screen 10.0s)</dd>
       <dt data-t="p3.picture">Where to find the picture of the screen</dt>
       <dd data-said="pay-later" translate="no">Screenshot: .mimicproof\A-customer-can-order-a-banana-web.png</dd>
     </dl>
+    <figure class="report">
+      <figcaption data-t="p3.report">Every run also saves a report. It is one HTML file that opens without MimicProof and without a network. It asks you a question, and your answer tells you whether to update the test or to send the file to a developer. This is the real report of that run.</figcaption>
+      <picture><source media="(max-width: 760px)" srcset="shots/report-narrow.webp" width="430" height="1072"><img src="shots/report.webp" width="1100" height="663" alt="A report. At the top: Could not tap “Pay”. It was not on the screen, but something similar was: “Pay later” (button). Below it are a question with what to do for each answer, and a picture of the screen with a red box around “Pay later”." loading="lazy" data-t="p3.alt"></picture>
+    </figure>
   </article>
 </section>
 
@@ -204,28 +267,29 @@
   <div class="guess">
     <div>
       <h2 data-t="rules.title">It stops rather than guess</h2>
-      <p data-t="rules.guess">This cart has two Remove buttons. A test that says <code>tap: Remove</code> could empty the wrong line, so MimicProof fails the test and lists both.</p>
+      <p data-t="rules.guess">This cart has two Remove buttons. A test that says <code>tap: Remove</code> could empty the wrong line, so MimicProof fails the test, lists both, and shows what to add.</p>
     </div>
     <figure>
       <img src="shots/cart.webp" width="480" height="252" alt="A cart with Apple and Banana, each with its own Remove button." loading="lazy" data-t="rules.alt">
       <pre data-said="cart" translate="no"><code><b>Tap text="Remove": more than one element matches. 2 candidates:</b>
     - button name="Remove" (772,72 88x38)
-    - button name="Remove" (772,141 88x38)</code></pre>
+    - button name="Remove" (772,141 88x38)
+  To say which one, add a text from its row: { text: Remove, row: Apple }</code></pre>
     </figure>
   </div>
   <dl class="rules">
     <dt data-t="rules.same">Same rules every run</dt>
     <dd data-t="rules.same.what">No AI is called while tests run, and you need no API key.</dd>
-    <dt data-t="rules.secret">Secrets stay out of the output</dt>
-    <dd><span data-t="rules.secret.what">The passwords that your tests use, and values from <code>env</code>, are hidden in messages, app logs and screenshots. Other text on the screen is not. For a password, the output only says:</span> <code data-said="ok" translate="no">Type into Password ← (hidden value)</code></dd>
-    <dt data-t="rules.local">Nothing is sent anywhere</dt>
-    <dd data-t="rules.local.what">MimicProof talks to your app and to nothing else.</dd>
+    <dt data-t="rules.secret">Passwords are hidden</dt>
+    <dd><span data-t="rules.secret.what">The passwords that your tests use, and values from <code>env</code>, are hidden in messages, app logs, screenshots and reports. Other text on the screen is not, and in rare cases <a href="https://github.com/Kimchiun/mimicproof/blob/main/docs/guide/when-a-test-fails.md#5-send-it-to-a-developer">a part of a password can still show</a>. So look through a report before you send it. For a password, the output only says:</span> <code data-said="ok" translate="no">Type into Password ← (hidden value)</code></dd>
+    <dt data-t="rules.local">Nothing is sent to us</dt>
+    <dd data-t="rules.local.what">MimicProof talks to your app and to nothing else. Reports stay on your computer until you send them. If you let an AI tool run MimicProof, that tool can pass on what it reads. <a href="https://github.com/Kimchiun/mimicproof/blob/main/docs/guide/ai-tool.md#allow-it-to-see-the-app">What it can see</a> is partly up to you.</dd>
   </dl>
 </section>
 
 <section class="band" id="words-to-learn">
   <div class="split">
-    <h2 data-t="words.title">Ten words to learn</h2>
+    <h2 data-t="words.title">Twelve words to learn</h2>
     <p data-t="words.what">Write the text you see on the page, and MimicProof finds it. There are no loops or conditions, on purpose. When a test needs real programming, a developer can write it in TypeScript with the same commands.</p>
   </div>
   <dl class="words">
@@ -233,6 +297,8 @@
     <div><dt translate="no">tap</dt><dd><span data-t="w.tap">Taps an element.</span><code translate="no">- tap: Pay</code></dd></div>
     <div><dt translate="no">type</dt><dd><span data-t="w.type">Types into the field with that label.</span><code translate="no">- type: { into: Email, text: a@example.com }</code></dd></div>
     <div><dt translate="no">clear</dt><dd><span data-t="w.clear">Empties a field.</span><code translate="no">- clear: Email</code></dd></div>
+    <div><dt translate="no">choose</dt><dd><span data-t="w.choose">Picks an option from a select box, by the words you see.</span><code translate="no">- choose: { from: Shipping, option: Express }</code></dd></div>
+    <div><dt translate="no">dialog</dt><dd><span data-t="w.dialog">Answers a question that the browser shows in a window. <code>accept</code> presses OK, <code>dismiss</code> presses Cancel.</span><code translate="no">- dialog: { text: Delete this order?, answer: accept }</code></dd></div>
     <div><dt translate="no">press</dt><dd><span data-t="w.press">Presses a key: enter, tab, escape or back.</span><code translate="no">- press: enter</code></dd></div>
     <div><dt translate="no">longPress</dt><dd><span data-t="w.longPress">Presses and holds.</span><code translate="no">- longPress: Photo 1</code></dd></div>
     <div><dt translate="no">scrollTo</dt><dd><span data-t="w.scrollTo">Scrolls up and down until the element is visible.</span><code translate="no">- scrollTo: Terms of service</code></dd></div>
@@ -263,7 +329,7 @@ for (const [product, price] of Object.entries(prices)) {
   });
 }</code></pre></div>
         <p class="where" data-t="ts.run">Saved as <code>prices.ts</code>, it runs like a YAML test:</p>
-        <div class="copyable"><pre translate="no"><code>npx mimicproof test prices.ts <span class="whole">--platform web</span></code></pre></div>
+        <div class="copyable"><pre translate="no"><code>npx mimicproof test prices.ts</code></pre></div>
       </div>
       <div>
         <ul>
@@ -271,12 +337,13 @@ for (const [product, price] of Object.entries(prices)) {
           <li data-t="ts.types">Types are included, so your editor can complete commands and point out mistakes.</li>
           <li data-t="ts.build">There is no build step. Node.js runs the file as it is.</li>
         </ul>
-        <p class="where" data-t="ts.point">Four ways to point at an element</p>
+        <p class="where" data-t="ts.point">Five ways to point at an element</p>
         <dl>
           <dt translate="no">{ text: 'Log in' }</dt><dd data-t="ts.text">the words people see</dd>
           <dt translate="no">{ field: 'Email' }</dt><dd data-t="ts.field">an input, by its label</dd>
           <dt translate="no">{ role: 'button', name: 'Pay' }</dt><dd data-t="ts.role">what it is and what it is called</dd>
           <dt translate="no">{ id: 'price' }</dt><dd data-t="ts.id">its <code>data-testid</code> or <code>id</code></dd>
+          <dt translate="no">{ text: 'Delete', row: 'Apple' }</dt><dd data-t="ts.row">one of several with this name, by a text in its row</dd>
         </dl>
       </div>
     </div>
@@ -300,18 +367,38 @@ for (const [product, price] of Object.entries(prices)) {
   my-site:
     web:
       url: http://localhost:3000/</code></pre></div></div></li>
-    <li><p data-t="o2">Next to it, save a first test as <code>first.yaml</code>. Use words you can see on your page.</p>
+    <li><p data-t="o3">Check your setup. If something is missing, this tells you how to fix it.</p>
+      <div><div class="copyable"><pre translate="no"><code>npx mimicproof doctor</code></pre></div></div></li>
+    <li><p data-t="o.look">See what you can write. This opens your site and lists what is on the first page, with the line to write for each element. On the example shop, you get:</p>
+      <div><div class="copyable"><pre translate="no"><code>npx mimicproof look my-site</code></pre></div>
+      <pre class="printed" data-said="look" translate="no">- expect: { visible: Corner Grocer }  # heading
+- expect: { visible: "Fresh groceries, at your door by tonight" }  # text
+- type: { into: Email, text: "" }     # field
+- type: { into: Password, text: "" }  # password field
+- tap: Log in                         # button</pre></div></li>
+    <li><p data-t="o2">In the same folder, save a first test as <code>first.yaml</code>. Its last line is one from your list.</p>
       <div><div class="copyable"><pre translate="no"><code>name: The home page opens
 app: my-site
 steps:
   - open
   - expect: { visible: Welcome }</code></pre></div></div></li>
-    <li><p data-t="o3">Check your setup. If something is missing, this tells you how to fix it.</p>
-      <div><div class="copyable"><pre translate="no"><code>npx mimicproof doctor <span class="whole">--platform web</span></code></pre></div></div></li>
-    <li><p data-t="o4">Run your test. Add <code>--headed</code> to watch it in a browser window.</p>
-      <div><div class="copyable"><pre translate="no"><code>npx mimicproof test first.yaml <span class="whole">--platform web</span></code></pre></div></div></li>
+    <li><p data-t="o4">Run your test. Add <code>--headed</code> to watch it in a browser window. The last line says where the report is. Double-click that file to open it.</p>
+      <div><div class="copyable"><pre translate="no"><code>npx mimicproof test first.yaml</code></pre></div></div></li>
   </ol>
   <p class="next" data-t="start.guides">Two guides go further. <a href="https://github.com/Kimchiun/mimicproof/blob/main/docs/guide/your-own-site.md">Testing your own site</a> covers logins, lists and text that changes. <a href="https://github.com/Kimchiun/mimicproof/blob/main/docs/guide/when-a-test-fails.md">When a test fails</a> helps you decide whether the app or the test is wrong.</p>
+  <h3 id="with-ai" data-t="start.ai">Let your AI tool write the test</h3>
+  <div class="about">
+    <p data-t="ai.what">You say what a customer does. The AI tool you already use goes through your app step by step and saves the steps as a test. After that, the test runs without any AI. What the AI tool sees may be sent to the company that makes it, so only use this with an app that has nothing but test data. The rest is in <a href="https://github.com/Kimchiun/mimicproof/blob/main/docs/guide/ai-tool.md">Writing tests with an AI tool</a>.</p>
+    <p class="heads-up" data-t="ai.new">This is new. So far, one test has been made this way, with Claude Code on Windows and the example shop. No other AI tool has been tried. Read each test before you rely on it.</p>
+  </div>
+  <ol class="steps">
+    <li><p data-t="a1">Connect it once, in the folder with your <code>mimicproof.config.yaml</code>. This line is for Claude Code. In another AI tool, add <code>npx mimicproof mcp</code> as a local MCP server.</p>
+      <div><div class="copyable"><pre translate="no"><code>claude mcp add mimicproof -- npx mimicproof mcp</code></pre></div></div></li>
+    <li><p data-t="a2">Allow it to see your app. Type this in a terminal that you have opened yourself. Unless you allow more, the AI tool gets the names of buttons, links, fields and headings, and no other text.</p>
+      <div><div class="copyable"><pre translate="no"><code>npx mimicproof ai my-site</code></pre></div></div></li>
+    <li><p data-t="a3">Tell it what a customer does, and what is on the screen when it has worked. For example:</p>
+      <div><p class="told" data-t="a3.say">Use mimicproof to write a test for my-site. Log in as test@example.com, with the password in MY_SITE_PASSWORD. Put a banana in the cart and order it. It has worked when “Your order is complete” comes up. The price should be $4.50. This is a test server.</p></div></li>
+  </ol>
   <h3 data-t="start.shop">On the example shop</h3>
   <ol class="steps">
     <li><p data-t="s1">Get the code.</p>
@@ -341,35 +428,38 @@ npm install</code></pre></div></div></li>
     <h3 data-t="status.works">Works</h3>
     <ul class="works">
       <li data-t="st.web">Web tests in Chrome, written in YAML or TypeScript</li>
-      <li data-t="st.why">Failures explained in the terminal, with a saved screenshot</li>
+      <li data-t="st.why">Failures explained in the terminal and in a report, one HTML file with a picture of the screen</li>
+      <li data-t="st.look">A list of what is on a screen, with the line to write for each element</li>
       <li data-t="st.lang">Messages in English and Korean</li>
       <li data-t="st.windows">Windows 10</li>
-      <li data-t="st.mac">macOS and Linux. MimicProof’s own 928 web tests were run once on each: 924 passed on macOS and 925 on Linux. The failures are being looked into</li>
+    </ul>
+    <h3 data-t="status.little">Works, but tried only a little</h3>
+    <ul class="little">
+      <li data-t="st.ai">Writing tests by asking the AI tool you already use. Only one test has been made this way so far, with Claude Code on Windows and the example shop</li>
+      <li data-t="st.mac">macOS. All of MimicProof’s own web tests passed on macOS 26.2. The commands on this page have not been tried there yet</li>
+      <li data-t="st.linux">Linux. With version 0.1.0-alpha.1, 925 of MimicProof’s own 928 web tests passed. They have not been run there since, and the commands on this page have not been tried yet</li>
+      <li data-t="st.junit">Results as a JUnit XML file, for build servers. MimicProof writes the file, but it has not been tried on a real build server</li>
+      <li data-t="st.android">Android. It is not in the npm package. The code in the repository has been tried on one phone, with Android 9. <a href="https://github.com/Kimchiun/mimicproof/blob/main/README.md#what-works-today-and-what-does-not">What can go wrong there</a></li>
     </ul>
     <h3 data-t="status.untried">Not tried yet</h3>
     <ul class="untried">
       <li data-t="st.proxy">Sites behind a company proxy or VPN</li>
-      <li data-t="st.android">Android. The code is written and it builds, but it has not run on a device and is not in the npm package</li>
     </ul>
     <h3 data-t="status.planned">Planned</h3>
     <ul class="planned">
       <li data-t="st.iphone">iPhone</li>
-      <li data-t="st.report">A one-file HTML report that says whether the app, the test or the environment is at fault</li>
+      <li data-t="st.report">A report that says whether the app, the test or the environment is at fault. Today it names errors of the app and its server, and asks a question that helps you decide</li>
       <li data-t="st.recover">Finding elements again after the app changes, reported as “recovered” and never as “passed”</li>
-      <li data-t="st.ai">Writing tests by asking the AI tool you already use</li>
       <li data-t="st.measure">Side-by-side measurements against other tools. Until then, this page makes no claims about them</li>
     </ul>
     <h3 data-t="status.not">Not supported on the web yet</h3>
     <ul class="not">
-      <li data-t="st.iframe">Content inside iframes</li>
-      <li data-t="st.window">New windows</li>
-      <li data-t="st.select">Choosing from a <code>&lt;select&gt;</code> list</li>
       <li data-t="st.upload">Uploading files</li>
-      <li data-t="st.dialog">Answering OK in a <code>confirm()</code> dialog. MimicProof answers Cancel and says so</li>
-      <li data-t="st.same">Picking one of several buttons with the same name, unless it has its own ID or hidden name</li>
+      <li data-t="st.window">New windows and tabs. The test stays in the first one and says so</li>
+      <li data-t="st.iframe">Content inside iframes, such as most card payment forms</li>
       <li data-t="st.changes">Text with a part that changes, such as an order number. Check something next to it, or its ID</li>
-      <li data-t="st.sometimes">Closing a window only when it appears. It works if the window appears every time</li>
-      <li data-t="st.hard">Noticing text that is there but too hard to read, such as nearly transparent or blurred text. It counts as visible today</li>
+      <li data-t="st.more">Dragging something to another place, typing into a <code>prompt()</code> window, web tests in a phone’s browser, checking that an email arrived, and comparing how a page looks</li>
+      <li data-t="st.hard">Noticing text that is there but too hard to read, such as text that is nearly transparent, blurred or the color of its background. It counts as visible today</li>
     </ul>
   </div>
 </section>
@@ -379,16 +469,25 @@ npm install</code></pre></div></div></li>
     <dt data-t="ask.free">Is it free?</dt>
     <dd data-t="ask.free.a">Yes. MimicProof is open source under the Apache License 2.0. There is no paid version, and you do not need an account.</dd>
     <dt data-t="ask.ai">Do I need AI, or an API key?</dt>
-    <dd data-t="ask.ai.a">No. MimicProof calls no AI while tests run, so there is no key to set up and nothing to pay for each run.</dd>
+    <dd data-t="ask.ai.a">No. MimicProof calls no AI while tests run, so there is no key to set up and nothing to pay for each run. If you want, <a href="#with-ai">the AI tool you already use can write tests</a>.</dd>
     <dt data-t="ask.code">Do I have to write code?</dt>
     <dd data-t="ask.code.a">Not much. A test is a short file in plain words, like the one at the top of this page. You do need a terminal to install it and run it.</dd>
     <dt data-t="ask.app">Can it test phone apps?</dt>
     <dd data-t="ask.app.a">Not yet. Today it tests websites in Chrome. Android and iPhone are <a href="#status">not ready</a>.</dd>
-    <dt data-t="ask.data">Where do my tests and screenshots go?</dt>
-    <dd data-t="ask.data.a">They stay on your computer, in the folder where you run the test. MimicProof opens your website and sends nothing to us.</dd>
+    <dt data-t="ask.data">Where do my tests and reports go?</dt>
+    <dd data-t="ask.data.a">They stay on your computer, in the folder where you run the test. A report goes nowhere until you send it. MimicProof opens your website and sends nothing to us.</dd>
     <dt data-t="ask.help">Where do I ask a question or report a problem?</dt>
     <dd data-t="ask.help.a"><a href="https://github.com/Kimchiun/mimicproof/issues">Open an issue on GitHub</a>, in English or Korean. You need a free GitHub account.</dd>
   </dl>
+</section>
+<section class="band itself" id="itself" aria-labelledby="itself-title">
+  <div>
+    <h2 id="itself-title" data-t="itself.title">This page has a test, too</h2>
+    <p data-t="itself.what">We test this homepage with MimicProof itself. Press the button, and the test written here runs on the page you are looking at.</p>
+    <button type="button" id="itself-run" data-t="itself.run">Test this page</button>
+    <p id="itself-said" role="status"></p>
+  </div>
+  <div class="paper"><pre class="paint" id="itself-test" translate="no"></pre></div>
 </section>
 </main>
 
@@ -396,7 +495,7 @@ npm install</code></pre></div></div></li>
   <p class="brand"><img src="logo.svg" width="32" height="32" alt="">MimicProof</p>
   <ul>
     <li><a href="#problems" data-t="nav.problems">Why it exists</a></li>
-    <li><a href="#words-to-learn" data-t="nav.words">The ten words</a></li>
+    <li><a href="#words-to-learn" data-t="nav.words">The twelve words</a></li>
     <li><a href="#start" data-t="nav.start">Run it yourself</a></li>
     <li><a href="#status" data-t="nav.status">What works today</a></li>
     <li><a href="https://github.com/Kimchiun/mimicproof/issues" data-t="foot.ask">Questions and problems</a></li>
@@ -413,6 +512,21 @@ npm install</code></pre></div></div></li>
   <span data-t="say.failed">Failed</span>
   <span data-t="say.skipped">Not run</span>
   <span data-t="say.all">All {n} steps passed.</span>
+  <span data-t="say.load">Loading the engine</span>
+  <span data-t="say.pick">Now click something in the shop.</span>
+  <span data-t="say.now">Now run the test.</span>
+  <span data-t="say.running">Running: {step}</span>
+  <span data-t="say.still">Your change did not get in the way of any step. Should the test have noticed it? Then add a line that checks it. For the total, that is <code>- expect: { visible: Total $4.50 }</code></span>
+  <span data-t="say.fooled">Is something broken that the test should have caught? <a href="https://github.com/Kimchiun/mimicproof/issues/new">Tell us how you did it</a></span>
+  <span data-t="say.newname">New text</span>
+  <span data-t="say.back">Repair</span>
+  <span data-t="say.did.rename">“{what}” now says “{to}”</span>
+  <span data-t="say.did.hide">“{what}” cannot be seen</span>
+  <span data-t="say.did.cover">A banner covers “{what}”</span>
+  <span data-t="say.did.off">“{what}” is switched off</span>
+  <span data-t="say.did.dead">“{what}” does nothing</span>
+  <span data-t="say.did.slow">Every screen takes 1.6 seconds</span>
+  <span data-t="say.did.layout">Everything is in another place</span>
   <span data-t="say.copy">Copy</span>
   <span data-t="say.copied">Copied</span>
   <span data-t="say.select">Selected. Copy it with your keyboard</span>

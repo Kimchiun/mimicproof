@@ -1,5 +1,5 @@
 // Draws the fruit in the example shop: no photos and nothing to license, only math. Usage: node site/tools/fruit.ts <new folder> [rays for each pixel] [names]
-// Afterwards, to put the pictures into the shop: node site/tools/fruit.ts <that folder> into site/shop/index.html
+// Afterwards, to put the pictures into the shop: node site/tools/fruit.ts <that folder> into examples/shop-web/index.html
 // Every pixel follows rays of light through shapes described as distances. It needs a graphics card, and takes under a minute with a good one.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';

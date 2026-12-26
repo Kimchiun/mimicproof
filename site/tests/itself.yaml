@@ -1,0 +1,8 @@
+name: The page runs its own test on itself
+app: homepage
+steps:
+  - open: { reset: true }
+  - scrollTo: { role: heading, name: "This page has a test, too" }
+  - tap: Test this page
+  - expect: { visible: "Running: Check Windows 10: visible" }
+  - expect: { visible: { id: itself-said }, text: All 10 steps passed. }

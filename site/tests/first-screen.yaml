@@ -5,5 +5,5 @@ steps:
   - expect: { visible: Green means it works. }
   - expect: { visible: Red tells you why. }
   - expect: { visible: "MimicProof opens your website, taps, types and checks what appears, the way a person would. Tests are short files in plain words, made for QA people who don’t write much code." }
-  - expect: { visible: { id: result }, text: All 14 steps passed. }
-  - expect: { visible: "1 test: 0 passed, 1 failed" }
+  - expect: { visible: All 14 steps passed. }
+  - expect: { visible: 'Tap text="Pay": the element is not on the screen. Looking for: text="Pay"' }

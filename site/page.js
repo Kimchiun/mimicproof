@@ -14,7 +14,7 @@
     for (const el of $$('[data-t]')) {
       const said = words[el.dataset.t];
       if (said === undefined) continue;
-      if (el.tagName === 'META') el.content = said; else if (el.tagName === 'IMG') el.alt = said; else el.innerHTML = said;
+      if (el.tagName === 'META') el.content = said; else if (el.tagName === 'IMG') el.alt = said; else if (el.tagName === 'IFRAME') el.title = said; else if (el.tagName === 'TEXTAREA') el.setAttribute('aria-label', said); else el.innerHTML = said;
     }
   }
   const address = $(`link[hreflang="${document.documentElement.lang}"]`) ?? $('link[hreflang=x-default]');
@@ -69,7 +69,7 @@
   async function play(name, pace = name === 'ok' ? 210 : 90, hold = 420) {
     const still = calm.matches || !pace, caption = $('#caption'), chosen = $(`[name=bug][value=${name}]`);
     chosen.checked = true; $('#today').innerHTML = $('span', chosen.parentElement).innerHTML; stage.dataset.bug = name;
-    const mine = ++turn, run = runs[name], summary = run.out.split('\n').at(-1), last = run.stops.length - 1;
+    const mine = ++turn, run = runs[name], summary = run.out.match(/^\d+ tests?: .*$/m)[0], last = run.stops.length - 1;
     field.dataset.state = 'idle'; document.documentElement.classList.remove('wait');
     why.remove(); finish.dataset.state = 'idle'; $('#summary').textContent = ''; $('#result').textContent = '';
     $('#switch').textContent = name === 'ok' ? '' : `, params: { bug: ${name} }`;
@@ -114,6 +114,8 @@
   $('#again').addEventListener('click', () => play(chosen()));
   $('#show').addEventListener('click', () => { if (stage.dataset.show !== 'on') return void show(); shows++; stage.dataset.show = 'over'; play(chosen(), 0); });
   show();
+  // Work on the bench ends the show, and the colour of the page then belongs to the bench.
+  window.MIMICPROOF_LAB?.({ say, plain, safe, lang, field, hush() { if (stage.dataset.show !== 'on') return; shows++; stage.dataset.show = 'over'; play(chosen(), 0); field.dataset.state = 'idle'; } });
 
   /* ---- The slow shop ---- */
   const steps = (out) => [...out.matchAll(/^ {2}PASS {2}(.*) \((\d+)ms\)$/gm)].map((m) => [m[1], Number(m[2])]);
